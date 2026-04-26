@@ -1,0 +1,31 @@
+<div class="card shadow-sm h-100">
+    <div class="card-body">
+        <div class="d-flex justify-content-between align-items-center gap-2 mb-3">
+            <h2 class="h5 mb-0">Live Prices</h2>
+            <button class="btn btn-outline-secondary btn-sm" @onclick="OnRefreshPrices" disabled="@IsRefreshing">Refresh Prices</button>
+        </div>
+        <div class="list-group">
+            @foreach (QuoteViewModel quote in Result.Quotes)
+            {
+                <div class="list-group-item">
+                    <div class="d-flex justify-content-between align-items-start gap-2">
+                        <div>
+                            <div class="fw-semibold">@quote.Symbol</div>
+                            @if (quote.Weight.HasValue)
+                            {
+                                <div class="small text-body-secondary">Target @quote.Weight%</div>
+                            }
+                        </div>
+                        <div class="text-nowrap">@quote.Price.ToString("C")</div>
+                    </div>
+                </div>
+            }
+        </div>
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public GenerationResultViewModel Result { get; set; } = default!;
+    [Parameter] public bool IsRefreshing { get; set; }
+    [Parameter] public EventCallback OnRefreshPrices { get; set; }
+}

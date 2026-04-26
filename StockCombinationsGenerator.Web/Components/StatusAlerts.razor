@@ -1,0 +1,14 @@
+@if (!string.IsNullOrWhiteSpace(InfoMessage))
+{
+    <div class="alert alert-info mb-0" role="alert">@InfoMessage</div>
+}
+
+@if (!string.IsNullOrWhiteSpace(ErrorMessage))
+{
+    <div class="alert alert-danger @(string.IsNullOrWhiteSpace(InfoMessage) ? "mb-0" : "mt-3 mb-0")" role="alert">@ErrorMessage</div>
+}
+
+@code {
+    [Parameter] public string? InfoMessage { get; set; }
+    [Parameter] public string? ErrorMessage { get; set; }
+}

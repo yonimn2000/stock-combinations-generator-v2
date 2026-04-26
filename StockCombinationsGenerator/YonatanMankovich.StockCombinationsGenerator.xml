@@ -1,0 +1,79 @@
+<?xml version="1.0"?>
+<doc>
+    <assembly>
+        <name>YonatanMankovich.StockCombinationsGenerator</name>
+    </assembly>
+    <members>
+        <member name="T:YonatanMankovich.StockCombinationsGenerator.CombinationsGenerator">
+            <summary> Represents a stock quantity combinations generator. </summary>
+        </member>
+        <member name="P:YonatanMankovich.StockCombinationsGenerator.CombinationsGenerator.NumberOfPossibleCombinations">
+            <summary> Gets the number of possible stock quantity combinations. </summary>
+        </member>
+        <member name="P:YonatanMankovich.StockCombinationsGenerator.CombinationsGenerator.HasCombinations">
+            <summary> Returns true if there are any stock quantity combinations. </summary>
+        </member>
+        <member name="P:YonatanMankovich.StockCombinationsGenerator.CombinationsGenerator.Stocks">
+            <summary> Gets the <see cref="T:YonatanMankovich.StockCombinationsGenerator.Stock"/> objects that were added to the generator. </summary>
+        </member>
+        <member name="P:YonatanMankovich.StockCombinationsGenerator.CombinationsGenerator.MaxStockQuantities">
+            <summary> Gets the max quantities of stock that one can buy with the available amount of cash. </summary>
+        </member>
+        <member name="P:YonatanMankovich.StockCombinationsGenerator.CombinationsGenerator.Cash">
+            <summary> Gets the available amount of cash. </summary>
+        </member>
+        <member name="M:YonatanMankovich.StockCombinationsGenerator.CombinationsGenerator.#ctor(System.Collections.Generic.IEnumerable{System.String},System.Decimal)">
+            <summary> Creates the stock quantity combinations generator. </summary>
+            <param name="stockSymbols"> A list of stock ticker symbols. </param>
+            <param name="cash"> The amount of cash available for trade. </param>
+        </member>
+        <member name="M:YonatanMankovich.StockCombinationsGenerator.CombinationsGenerator.GenerateCombinations">
+            <summary> Generates all stock quantity combinations and stores the best ones. </summary>
+        </member>
+        <member name="M:YonatanMankovich.StockCombinationsGenerator.CombinationsGenerator.UpdateStockPrices">
+            <summary> Updates the prices of all the stocks using the online public API. </summary>
+        </member>
+        <member name="M:YonatanMankovich.StockCombinationsGenerator.CombinationsGenerator.GetBestCombinations(System.Int32)">
+            <summary> Gets the best stock quantity combinations. </summary>
+            <param name="top">Specifies how many combinations to return.</param>
+        </member>
+        <member name="M:YonatanMankovich.StockCombinationsGenerator.CombinationsGenerator.GetCombinationCost(System.Collections.Generic.IEnumerable{YonatanMankovich.StockCombinationsGenerator.StockQuantity})">
+            <summary> Gets the cost of all the stocks and quantities in the given combination. </summary>
+            <param name="combination">The given combination. </param>
+        </member>
+        <member name="T:YonatanMankovich.StockCombinationsGenerator.Stock">
+            <summary> Represents a stock with a symbol and price. </summary>
+        </member>
+        <member name="P:YonatanMankovich.StockCombinationsGenerator.Stock.Symbol">
+            <summary> Gets and sets the stock symbol. Converts to upper case when setting. </summary>
+        </member>
+        <member name="P:YonatanMankovich.StockCombinationsGenerator.Stock.Price">
+            <summary> Gets and sets the stock price. Rounds to 2 decimal digits when setting. </summary>
+        </member>
+        <member name="T:YonatanMankovich.StockCombinationsGenerator.StockPricesGetter">
+            <summary> Represents an API stock price getter for getting the prices of one or more stocks. </summary>
+        </member>
+        <member name="M:YonatanMankovich.StockCombinationsGenerator.StockPricesGetter.#ctor(System.String[])">
+            <summary> Creates the stock prices getter from the given symbol(s). </summary>
+            <param name="symbols">The stock ticker symbol(s)</param>
+        </member>
+        <member name="M:YonatanMankovich.StockCombinationsGenerator.StockPricesGetter.UpdatePrices">
+            <summary> Updates the prices of all the stocks using the online public API. </summary>
+        </member>
+        <member name="P:YonatanMankovich.StockCombinationsGenerator.StockPricesGetter.Item(System.String)">
+            <summary> Gets the price of the specified stock ticker symbol. </summary>
+        </member>
+        <member name="T:YonatanMankovich.StockCombinationsGenerator.StockQuantity">
+            <summary> Represents a <see cref="T:YonatanMankovich.StockCombinationsGenerator.Stock"/> and a quantity. </summary>
+        </member>
+        <member name="P:YonatanMankovich.StockCombinationsGenerator.StockQuantity.Stock">
+            <summary> Gets or sets a stock. </summary>
+        </member>
+        <member name="P:YonatanMankovich.StockCombinationsGenerator.StockQuantity.Quantity">
+            <summary> Gets or sets a stock quantity. </summary>
+        </member>
+        <member name="P:YonatanMankovich.StockCombinationsGenerator.StockQuantity.Cost">
+            <summary> Gets the stock cost. </summary>
+        </member>
+    </members>
+</doc>

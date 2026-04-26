@@ -1,0 +1,38 @@
+<div class="row g-3">
+    <div class="col-sm-6 col-xl-3">
+        <div class="card shadow-sm h-100">
+            <div class="card-body">
+                <div class="text-body-secondary small">Last Updated</div>
+                <div class="fw-semibold">@Result.UpdatedAt.ToString("g")</div>
+            </div>
+        </div>
+    </div>
+    <div class="col-sm-6 col-xl-3">
+        <div class="card shadow-sm h-100">
+            <div class="card-body">
+                <div class="text-body-secondary small">Combinations Scanned</div>
+                <div class="fw-semibold">@Result.NumberOfPossibleCombinations.ToString("N0")</div>
+            </div>
+        </div>
+    </div>
+    <div class="col-sm-6 col-xl-3">
+        <div class="card shadow-sm h-100">
+            <div class="card-body">
+                <div class="text-body-secondary small">Best Leftover</div>
+                <div class="fw-semibold">@Result.BestLeftoverCash.ToString("C")</div>
+            </div>
+        </div>
+    </div>
+    <div class="col-sm-6 col-xl-3">
+        <div class="card shadow-sm h-100">
+            <div class="card-body">
+                <div class="text-body-secondary small">Best Cost</div>
+                <div class="fw-semibold">@Result.BestCombinationCost.ToString("C")</div>
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public GenerationResultViewModel Result { get; set; } = default!;
+}

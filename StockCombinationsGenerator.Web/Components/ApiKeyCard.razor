@@ -1,0 +1,50 @@
+@if (IsOpen)
+{
+    <div class="modal fade show d-block" tabindex="-1" role="dialog" aria-modal="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <div>
+                        <h2 class="modal-title h5 mb-1">Finnhub API Key</h2>
+                        <p class="text-body-secondary small mb-0">Stored in browser local storage for this device and browser.</p>
+                    </div>
+                    <button type="button" class="btn-close" aria-label="Close" @onclick="OnClose"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="alert alert-warning py-2 mb-3" role="alert">
+                        This is a client-side app, so the API key is accessible to the browser session using it.
+                    </div>
+
+                    <div class="mb-0">
+                        <label class="form-label">API key</label>
+                        <input class="form-control"
+                               type="password"
+                               value="@ApiKey"
+                               placeholder="Paste your Finnhub key"
+                               autocomplete="off"
+                               @oninput="HandleInput" />
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <span class="badge text-bg-light border me-auto">@(IsSaved ? "Saved" : "Not saved")</span>
+                    <button class="btn btn-outline-secondary" @onclick="OnDelete" disabled="@(!IsSaved && string.IsNullOrWhiteSpace(ApiKey))">Delete key</button>
+                    <button class="btn btn-primary" @onclick="OnSave">Save key</button>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="modal-backdrop fade show"></div>
+}
+
+@code {
+    [Parameter] public string ApiKey { get; set; } = string.Empty;
+    [Parameter] public EventCallback<string> ApiKeyChanged { get; set; }
+    [Parameter] public bool IsSaved { get; set; }
+    [Parameter] public bool IsOpen { get; set; }
+    [Parameter] public EventCallback OnSave { get; set; }
+    [Parameter] public EventCallback OnDelete { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private Task HandleInput(ChangeEventArgs args)
+        => ApiKeyChanged.InvokeAsync(args.Value?.ToString() ?? string.Empty);
+}

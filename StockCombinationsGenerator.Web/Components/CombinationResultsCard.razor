@@ -1,0 +1,68 @@
+<div class="card shadow-sm h-100">
+    <div class="card-body">
+        <div class="d-flex justify-content-between align-items-start gap-2 mb-3">
+            <div>
+                <h2 class="h5 mb-1">Best Combinations</h2>
+                <p class="text-body-secondary mb-0">Ranked by weight fit first, then by total cost used.</p>
+            </div>
+            <span class="badge text-bg-light border">@Result.Combinations.Count result@(Result.Combinations.Count == 1 ? "" : "s")</span>
+        </div>
+
+        @if (Result.Combinations.Count == 0)
+        {
+            <div class="alert alert-secondary mb-0" role="alert">
+                No combinations matched the current setup. Try increasing cash or reducing the stock list.
+            </div>
+        }
+        else
+        {
+            <div class="table-responsive">
+                <table class="table table-sm table-striped align-middle mb-0">
+                    <thead>
+                        <tr>
+                            @foreach (string symbol in Result.StockSymbols)
+                            {
+                                <th>@symbol ($)</th>
+                            }
+                            @foreach (string symbol in Result.StockSymbols)
+                            {
+                                <th>@symbol (Q)</th>
+                            }
+                            @foreach (string symbol in Result.StockSymbols)
+                            {
+                                <th>@symbol (%)</th>
+                            }
+                            <th>Left</th>
+                            <th>Cost</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (CombinationViewModel combination in Result.Combinations)
+                        {
+                            <tr>
+                                @foreach (HoldingViewModel holding in combination.Holdings)
+                                {
+                                    <td>@holding.Cost.ToString("C")</td>
+                                }
+                                @foreach (HoldingViewModel holding in combination.Holdings)
+                                {
+                                    <td>@holding.Quantity.ToString("N0")</td>
+                                }
+                                @foreach (HoldingViewModel holding in combination.Holdings)
+                                {
+                                    <td>@holding.AllocationPercent.ToString("P0")</td>
+                                }
+                                <td class="fw-semibold">@combination.LeftoverCash.ToString("C")</td>
+                                <td class="fw-semibold">@combination.TotalCost.ToString("C")</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public GenerationResultViewModel Result { get; set; } = default!;
+}
