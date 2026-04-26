@@ -8,7 +8,7 @@
   "description": "Find stock quantity combinations that use as much of your trade budget as possible with live Finnhub quotes.",
   "icons": [
     {
-      "src": "icon-192.png",
+      "src": "logo.png",
       "sizes": "192x192",
       "type": "image/png"
     }
