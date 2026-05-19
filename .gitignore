@@ -363,3 +363,5 @@ MigrationBackup/
 
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
+/StockCombinationsGenerator.Web/TODO.md
+/StockCombinationsGenerator.Web/TODO.md
