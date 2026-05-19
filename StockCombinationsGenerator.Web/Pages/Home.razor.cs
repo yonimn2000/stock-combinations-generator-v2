@@ -1,200 +1,371 @@
+using System.Globalization;
+using System.Text.Json;
 using Microsoft.AspNetCore.Components;
+using Microsoft.JSInterop;
 using StockCombinationsGenerator.Web.Models;
 using StockCombinationsGenerator.Web.Services;
-using System.Text.Json;
+using YonatanMankovich.StockCombinationsGenerator;
 
 namespace StockCombinationsGenerator.Web.Pages;
 
-public partial class Home : ComponentBase
+public partial class Home : ComponentBase, IAsyncDisposable
 {
-    private const string ApiKeyStorageKey = "stock-combinations-generator.api-key";
-    private const string TradeSetupStorageKey = "stock-combinations-generator.trade-setup";
+    private const string AppStateStorageKey = "stock-combinations-generator.app-state";
+    private const string PriceCacheStorageKey = "stock-combinations-generator.price-cache";
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
+    [Inject] private IJSRuntime JsRuntime { get; set; } = default!;
     [Inject] private LocalStorageService LocalStorage { get; set; } = default!;
     [Inject] private StockCombinationAppService StockCombinationAppService { get; set; } = default!;
 
     private readonly List<PortfolioEntry> PortfolioEntries = [new()];
     private CancellationTokenSource? generationCancellationTokenSource;
+    private CombinationsGenerator? currentGenerator;
+    private CombinationGenerationProgress? lastGenerationProgress;
     private GenerationResultViewModel? result;
-    private bool apiKeySaved;
-    private bool isRunning;
-    private bool showApiKeyModal;
+    private string? lastGenerationSignature;
     private string? errorMessage;
     private string? infoMessage;
     private string progressMessage = "Preparing request...";
     private double progressPercent;
+    private bool isRunning;
+    private bool isBrowserOnline = true;
+    private bool useCachedPricesForCurrentResult;
+    private DateTimeOffset? lastRefreshRequestAt;
 
     private string ApiKeyInput { get; set; } = string.Empty;
     private decimal Cash { get; set; } = 500m;
     private int MaxResults { get; set; } = 10;
+    private decimal? Threshold { get; set; } = 25m;
+    private bool UseManualPrices { get; set; }
+
+    private bool UsesWeights => GetActiveEntries().Count > 1 && GetActiveEntries().All(entry => entry.Weight.HasValue);
+    private decimal TotalWeight => GetActiveEntries().Sum(entry => entry.Weight ?? 0m);
+    private bool ShowWeightWarning => GetActiveEntries().Any(entry => entry.Weight.HasValue) && TotalWeight != 100m;
+    private bool CanRefreshPrices => lastRefreshRequestAt is null || DateTimeOffset.UtcNow - lastRefreshRequestAt.Value >= TimeSpan.FromSeconds(2);
+    private string ThresholdLabel => "Max Leftover Cash";
+    private string ThresholdInput => Threshold?.ToString("0.##", CultureInfo.InvariantCulture) ?? string.Empty;
+    private string GenerateButtonText => result is not null && MaxResults > result.Combinations.Count ? "Find More Results" : "Generate";
+    private string CurrentPriceSourceLabel => UseManualPrices
+        ? "Manual prices"
+        : useCachedPricesForCurrentResult
+            ? "Cached Finnhub prices"
+            : "Finnhub live prices";
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (!firstRender)
-        {
             return;
-        }
 
-        string? savedSetup = await LocalStorage.GetItemAsync(TradeSetupStorageKey);
-        if (!string.IsNullOrWhiteSpace(savedSetup))
+        await LoadPersistedStateAsync();
+        await UpdateOnlineStatusAsync();
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task LoadPersistedStateAsync()
+    {
+        string? savedState = await LocalStorage.GetItemAsync(AppStateStorageKey);
+        if (!string.IsNullOrWhiteSpace(savedState))
         {
-            TradeSetupState? tradeSetup = JsonSerializer.Deserialize<TradeSetupState>(savedSetup);
-            if (tradeSetup is not null)
+            AppStateSnapshot? state = JsonSerializer.Deserialize<AppStateSnapshot>(savedState, JsonOptions);
+            if (state is not null)
             {
-                Cash = tradeSetup.Cash > 0 ? tradeSetup.Cash : Cash;
-                MaxResults = tradeSetup.MaxResults > 0 ? tradeSetup.MaxResults : MaxResults;
-                PortfolioEntries.Clear();
+                Cash = state.Cash > 0 ? state.Cash : Cash;
+                MaxResults = state.MaxResults > 0 ? state.MaxResults : MaxResults;
+                Threshold = state.Threshold;
+                UseManualPrices = state.UseManualPrices;
+                ApiKeyInput = state.ApiKey ?? string.Empty;
 
-                if (tradeSetup.Stocks.Count > 0)
+                PortfolioEntries.Clear();
+                if (state.Stocks.Count > 0)
                 {
-                    PortfolioEntries.AddRange(tradeSetup.Stocks.Select(stock => new PortfolioEntry
+                    PortfolioEntries.AddRange(state.Stocks.Select(stock => new PortfolioEntry
                     {
                         Id = Guid.NewGuid(),
                         Symbol = (stock.Symbol ?? string.Empty).Trim().ToUpperInvariant(),
-                        Weight = stock.Weight
+                        Weight = stock.Weight,
+                        Price = stock.Price
                     }));
-                }
-
-                if (PortfolioEntries.Count == 0)
-                {
-                    PortfolioEntries.Add(new PortfolioEntry());
                 }
             }
         }
 
-        string? savedKey = await LocalStorage.GetItemAsync(ApiKeyStorageKey);
-        if (!string.IsNullOrWhiteSpace(savedKey))
+        if (PortfolioEntries.Count == 0)
+            PortfolioEntries.Add(new PortfolioEntry());
+    }
+
+    private async Task SaveStateAsync()
+    {
+        AppStateSnapshot snapshot = new()
         {
-            ApiKeyInput = savedKey;
-            apiKeySaved = true;
+            Cash = Cash,
+            MaxResults = MaxResults,
+            Threshold = Threshold,
+            UseManualPrices = UseManualPrices,
+            ApiKey = ApiKeyInput.Trim(),
+            Stocks = PortfolioEntries
+                .Select(entry => new StockState
+                {
+                    Symbol = entry.Symbol.Trim().ToUpperInvariant(),
+                    Weight = entry.Weight,
+                    Price = entry.Price
+                })
+                .ToList()
+        };
+
+        await LocalStorage.SetItemAsync(AppStateStorageKey, JsonSerializer.Serialize(snapshot, JsonOptions));
+    }
+
+    private async Task HandleCashChanged(ChangeEventArgs args)
+    {
+        if (decimal.TryParse(args.Value?.ToString(), out decimal value))
+        {
+            Cash = value;
+            InvalidateSearchResults();
+            await SaveStateAsync();
         }
-
-        await InvokeAsync(StateHasChanged);
     }
 
-    private Task HandleApiKeyChanged(string value)
+    private async Task HandleMaxResultsChanged(ChangeEventArgs args)
     {
-        ApiKeyInput = value;
-        return Task.CompletedTask;
-    }
-
-    private async Task HandleCashChanged(decimal value)
-    {
-        Cash = value;
-        await SaveTradeSetupAsync();
-    }
-
-    private async Task HandleMaxResultsChanged(int value)
-    {
-        MaxResults = value;
-        await SaveTradeSetupAsync();
-    }
-
-    private async Task SaveApiKeyAsync()
-    {
-        errorMessage = null;
-
-        if (string.IsNullOrWhiteSpace(ApiKeyInput))
-        {
-            errorMessage = "Enter a Finnhub API key before saving.";
+        if (!int.TryParse(args.Value?.ToString(), out int value))
             return;
+
+        MaxResults = Math.Clamp(value, 1, 250);
+
+        if (result is not null && currentGenerator is not null && lastGenerationProgress is not null)
+        {
+            result = RebuildResultForCurrentMaxResults(result.PriceSourceLabel, result.PricesFromCache);
         }
 
-        ApiKeyInput = ApiKeyInput.Trim();
-        await LocalStorage.SetItemAsync(ApiKeyStorageKey, ApiKeyInput);
-        apiKeySaved = true;
-        infoMessage = null;
-        showApiKeyModal = false;
+        await SaveStateAsync();
     }
 
-    private async Task DeleteApiKeyAsync()
+    private async Task HandleThresholdChanged(ChangeEventArgs args)
     {
-        await LocalStorage.RemoveItemAsync(ApiKeyStorageKey);
-        ApiKeyInput = string.Empty;
-        apiKeySaved = false;
-        errorMessage = null;
-        infoMessage = null;
+        string? rawValue = args.Value?.ToString();
+        if (string.IsNullOrWhiteSpace(rawValue))
+        {
+            Threshold = null;
+            InvalidateSearchResults();
+            await SaveStateAsync();
+        }
+        else if (decimal.TryParse(rawValue, out decimal value))
+        {
+            Threshold = Math.Max(0m, value);
+            InvalidateSearchResults();
+            await SaveStateAsync();
+        }
+    }
+
+    private async Task HandleUseManualPricesChanged(ChangeEventArgs args)
+    {
+        UseManualPrices = args.Value switch
+        {
+            bool boolValue => boolValue,
+            string stringValue when bool.TryParse(stringValue, out bool parsedValue) => parsedValue,
+            _ => false
+        };
+        useCachedPricesForCurrentResult = false;
+        InvalidateSearchResults();
+        await SaveStateAsync();
+
+        if (!UseManualPrices)
+            await RefreshSetupPricesAsync();
+    }
+
+    private async Task HandleApiKeyChanged(ChangeEventArgs args)
+    {
+        ApiKeyInput = args.Value?.ToString() ?? string.Empty;
+        useCachedPricesForCurrentResult = false;
+        await SaveStateAsync();
     }
 
     private async Task AddPortfolioEntryAsync()
     {
         PortfolioEntries.Add(new PortfolioEntry());
-        await SaveTradeSetupAsync();
+        InvalidateSearchResults();
+        await SaveStateAsync();
     }
 
     private async Task RemovePortfolioEntryAsync(Guid entryId)
     {
         if (PortfolioEntries.Count == 1)
-        {
             return;
-        }
 
-        PortfolioEntry? entry = PortfolioEntries.FirstOrDefault(x => x.Id == entryId);
-        if (entry is not null)
-        {
-            PortfolioEntries.Remove(entry);
-            await SaveTradeSetupAsync();
-        }
+        PortfolioEntry? entry = PortfolioEntries.FirstOrDefault(item => item.Id == entryId);
+        if (entry is null)
+            return;
+
+        PortfolioEntries.Remove(entry);
+        InvalidateSearchResults();
+        await SaveStateAsync();
     }
 
-    private async Task HandlePortfolioChangedAsync()
+    private async Task HandleSymbolChanged(PortfolioEntry entry, ChangeEventArgs args)
+    {
+        entry.Symbol = (args.Value?.ToString() ?? string.Empty).ToUpperInvariant();
+        InvalidateSearchResults();
+        await SaveStateAsync();
+    }
+
+    private async Task NormalizeSymbolAsync(PortfolioEntry entry)
+    {
+        entry.Symbol = entry.Symbol.Trim().ToUpperInvariant();
+        InvalidateSearchResults();
+        await SaveStateAsync();
+    }
+
+    private async Task HandleWeightChanged(PortfolioEntry entry, ChangeEventArgs args)
+    {
+        string? rawValue = args.Value?.ToString();
+        if (string.IsNullOrWhiteSpace(rawValue))
+        {
+            entry.Weight = null;
+        }
+        else if (decimal.TryParse(rawValue, out decimal weight))
+        {
+            entry.Weight = Math.Round(Math.Clamp(weight, 0m, 100m), 2);
+        }
+
+        InvalidateSearchResults();
+        await SaveStateAsync();
+    }
+
+    private async Task HandlePriceChanged(PortfolioEntry entry, ChangeEventArgs args)
+    {
+        string? rawValue = args.Value?.ToString();
+        if (string.IsNullOrWhiteSpace(rawValue))
+        {
+            entry.Price = null;
+        }
+        else if (decimal.TryParse(rawValue, out decimal price))
+        {
+            entry.Price = Math.Round(Math.Max(0m, price), 2);
+        }
+
+        TryRepriceExistingResults();
+        await SaveStateAsync();
+    }
+
+    private async Task DistributeWeightsEquallyAsync()
+    {
+        List<PortfolioEntry> activeEntries = GetActiveEntries();
+        if (activeEntries.Count == 0)
+            return;
+
+        decimal evenWeight = Math.Floor(10000m / activeEntries.Count) / 100m;
+        decimal assignedWeight = evenWeight * (activeEntries.Count - 1);
+        decimal lastWeight = Math.Round(100m - assignedWeight, 2);
+
+        for (int index = 0; index < activeEntries.Count; index++)
+            activeEntries[index].Weight = index == activeEntries.Count - 1 ? lastWeight : evenWeight;
+
+        InvalidateSearchResults();
+        TryRepriceExistingResults();
+        await SaveStateAsync();
+    }
+
+    private async Task ClearWeightsAsync()
     {
         foreach (PortfolioEntry entry in PortfolioEntries)
-        {
-            entry.Symbol = entry.Symbol.Trim().ToUpperInvariant();
-        }
+            entry.Weight = null;
 
-        await SaveTradeSetupAsync();
+        InvalidateSearchResults();
+        TryRepriceExistingResults();
+        await SaveStateAsync();
     }
 
-    private void CancelGeneration()
+    private async Task ResetAllAsync()
+    {
+        bool confirmed = await JsRuntime.InvokeAsync<bool>("stockCombinationsUi.confirm", "Reset all fields and clear the current results?");
+        if (!confirmed)
+            return;
+
+        generationCancellationTokenSource?.Cancel();
+        generationCancellationTokenSource?.Dispose();
+        generationCancellationTokenSource = null;
+
+        PortfolioEntries.Clear();
+        PortfolioEntries.Add(new PortfolioEntry());
+
+        ApiKeyInput = string.Empty;
+        Cash = 500m;
+        MaxResults = 10;
+        Threshold = null;
+        UseManualPrices = false;
+        infoMessage = null;
+        errorMessage = null;
+        progressMessage = "Preparing request...";
+        progressPercent = 0;
+        useCachedPricesForCurrentResult = false;
+
+        InvalidateSearchResults();
+        await SaveStateAsync();
+    }
+
+    private void PauseGeneration()
     {
         generationCancellationTokenSource?.Cancel();
-        infoMessage = null;
+        infoMessage = "Calculation paused. Current results are shown below.";
     }
 
     private async Task GenerateAsync()
     {
         errorMessage = null;
         infoMessage = null;
-        result = null;
-
-        GenerationRequest? request = BuildRequest();
-        if (request is null)
-        {
-            return;
-        }
-
-        generationCancellationTokenSource?.Cancel();
-        generationCancellationTokenSource?.Dispose();
-        generationCancellationTokenSource = new CancellationTokenSource();
-
         isRunning = true;
         progressPercent = 0;
-        progressMessage = "Loading current stock prices...";
+        progressMessage = "Loading stock prices...";
+        await InvokeAsync(StateHasChanged);
 
         try
         {
-            result = await StockCombinationAppService.GenerateAsync(
-                ApiKeyInput.Trim(),
-                request.Cash,
-                request.Stocks,
+            GenerationRequest? request = await BuildGenerationRequestAsync();
+            if (request is null)
+                return;
+
+            string currentSignature = CreateGenerationSignature(request);
+            bool canResumeExistingSearch = currentGenerator is not null && lastGenerationSignature == currentSignature;
+
+            if (!canResumeExistingSearch)
+            {
+                currentGenerator = StockCombinationAppService.CreateGenerator(request.Cash, request.Stocks);
+                lastGenerationProgress = null;
+                lastGenerationSignature = currentSignature;
+                result = null;
+            }
+
+            generationCancellationTokenSource?.Cancel();
+            generationCancellationTokenSource?.Dispose();
+            generationCancellationTokenSource = new CancellationTokenSource();
+
+            progressPercent = 0;
+            progressMessage = "Searching random stock combinations...";
+
+            await currentGenerator!.SearchAsync(
                 request.MaxResults,
+                request.Threshold,
                 progress =>
                 {
+                    lastGenerationProgress = progress;
                     progressPercent = progress.PercentComplete;
-                    progressMessage = $"Generating combinations... {progress.ProcessedCombinations:N0} of {progress.TotalCombinations:N0}";
+                    progressMessage = BuildProgressMessage(progress);
+                    result = StockCombinationAppService.BuildResult(
+                        currentGenerator,
+                        progress,
+                        request.PriceSourceLabel,
+                        request.PricesFromCache);
+
                     _ = InvokeAsync(StateHasChanged);
                 },
                 generationCancellationTokenSource.Token);
 
-            progressPercent = 1;
-            progressMessage = "Finished.";
-            infoMessage = null;
         }
         catch (OperationCanceledException)
         {
-            infoMessage = null;
+            if (result is null)
+                infoMessage = "Calculation paused before any results were found.";
         }
         catch (Exception ex)
         {
@@ -207,43 +378,41 @@ public partial class Home : ComponentBase
         }
     }
 
-    private async Task RefreshPricesAsync()
+    private async Task RefreshSetupPricesAsync()
     {
+        if (!CanRefreshPrices)
+            return;
+
+        lastRefreshRequestAt = DateTimeOffset.UtcNow;
         errorMessage = null;
         infoMessage = null;
 
-        if (result is null)
+        if (UseManualPrices)
         {
             return;
         }
 
-        if (string.IsNullOrWhiteSpace(ApiKeyInput))
-        {
-            errorMessage = "A Finnhub API key is required to refresh live prices.";
-            return;
-        }
-
-        generationCancellationTokenSource?.Cancel();
-        generationCancellationTokenSource?.Dispose();
-        generationCancellationTokenSource = new CancellationTokenSource();
-
+        await UpdateOnlineStatusAsync();
         isRunning = true;
         progressPercent = 0;
-        progressMessage = "Refreshing live prices...";
+        progressMessage = "Refreshing stock prices...";
+        await InvokeAsync(StateHasChanged);
+
+        List<PortfolioEntry> activeEntries = GetActiveEntries();
+        if (activeEntries.Count == 0)
+        {
+            isRunning = false;
+            return;
+        }
 
         try
         {
-            result = await StockCombinationAppService.RefreshPricesAsync(
-                ApiKeyInput.Trim(),
-                result,
-                generationCancellationTokenSource.Token);
-
-            progressPercent = 1;
-            progressMessage = "Finished.";
-        }
-        catch (OperationCanceledException)
-        {
-            infoMessage = null;
+            PriceResolutionResult resolvedPrices = await ResolvePricesAsync(activeEntries, allowCachedFallback: true);
+            ApplyResolvedPrices(activeEntries, resolvedPrices.Prices);
+            useCachedPricesForCurrentResult = resolvedPrices.UsedCache;
+            infoMessage = resolvedPrices.ShowMessage ? resolvedPrices.Message : null;
+            TryRepriceExistingResults();
+            await SaveStateAsync();
         }
         catch (Exception ex)
         {
@@ -256,13 +425,9 @@ public partial class Home : ComponentBase
         }
     }
 
-    private GenerationRequest? BuildRequest()
+    private async Task<GenerationRequest?> BuildGenerationRequestAsync()
     {
-        if (string.IsNullOrWhiteSpace(ApiKeyInput))
-        {
-            errorMessage = "A Finnhub API key is required to fetch live prices.";
-            return null;
-        }
+        await UpdateOnlineStatusAsync();
 
         if (Cash <= 0)
         {
@@ -276,94 +441,355 @@ public partial class Home : ComponentBase
             return null;
         }
 
-        List<PortfolioEntry> stocks = PortfolioEntries
-            .Select(entry => new PortfolioEntry
-            {
-                Id = entry.Id,
-                Symbol = entry.Symbol.Trim().ToUpperInvariant(),
-                Weight = entry.Weight
-            })
-            .Where(entry => !string.IsNullOrWhiteSpace(entry.Symbol))
-            .ToList();
+        if (Threshold < 0)
+        {
+            errorMessage = "Threshold cannot be negative.";
+            return null;
+        }
 
-        if (stocks.Count == 0)
+        List<PortfolioEntry> activeEntries = GetActiveEntries();
+        if (activeEntries.Count == 0)
         {
             errorMessage = "Add at least one stock symbol.";
             return null;
         }
 
-        if (stocks.GroupBy(entry => entry.Symbol).Any(group => group.Count() > 1))
+        if (activeEntries.GroupBy(entry => entry.Symbol).Any(group => group.Count() > 1))
         {
             errorMessage = "Each stock symbol must be unique.";
             return null;
         }
 
-        bool anyWeights = stocks.Any(stock => stock.Weight.HasValue);
-        if (stocks.Count == 1)
+        bool anyWeights = activeEntries.Any(entry => entry.Weight.HasValue);
+        if (activeEntries.Count == 1)
         {
-            stocks[0].Weight = null;
+            activeEntries[0].Weight = null;
         }
         else if (anyWeights)
         {
-            if (stocks.Any(stock => !stock.Weight.HasValue))
+            if (activeEntries.Any(entry => !entry.Weight.HasValue))
             {
                 errorMessage = "When using weights, enter a weight for every stock.";
                 return null;
             }
 
-            if (stocks.Any(stock => stock.Weight is < 0 or > 100))
+            if (activeEntries.Sum(entry => entry.Weight ?? 0m) != 100m)
             {
-                errorMessage = "Weights must be between 0 and 100.";
-                return null;
-            }
-
-            if (stocks.Sum(stock => stock.Weight ?? 0) != 100)
-            {
-                errorMessage = "Weights must add up to exactly 100.";
+                errorMessage = "Weights must add up to exactly 100%.";
                 return null;
             }
         }
 
-        return new GenerationRequest(Cash, MaxResults, stocks);
+        PriceResolutionResult priceResolution = await ResolvePricesAsync(activeEntries, allowCachedFallback: true);
+        ApplyResolvedPrices(activeEntries, priceResolution.Prices);
+        useCachedPricesForCurrentResult = priceResolution.UsedCache;
+        infoMessage = priceResolution.ShowMessage ? priceResolution.Message : null;
+        await SaveStateAsync();
+
+        if (activeEntries.Any(entry => !entry.Price.HasValue || entry.Price <= 0))
+        {
+            errorMessage = "Each stock needs a valid price before generating results.";
+            return null;
+        }
+
+        return new GenerationRequest(
+            Cash,
+            MaxResults,
+            Threshold,
+            activeEntries
+                .Select(entry => new PortfolioEntry
+                {
+                    Id = entry.Id,
+                    Symbol = entry.Symbol,
+                    Weight = entry.Weight,
+                    Price = entry.Price
+                })
+                .ToList(),
+            CurrentPriceSourceLabel,
+            useCachedPricesForCurrentResult);
     }
 
-    private async Task SaveTradeSetupAsync()
+    private async Task<PriceResolutionResult> ResolvePricesAsync(List<PortfolioEntry> activeEntries, bool allowCachedFallback)
     {
-        TradeSetupState state = new()
+        if (UseManualPrices)
         {
-            Cash = Cash,
-            MaxResults = MaxResults,
-            Stocks = PortfolioEntries
-                .Select(entry => new TradeSetupStockState
+            if (activeEntries.Any(entry => !entry.Price.HasValue || entry.Price <= 0m))
+                throw new InvalidOperationException("Manual mode requires a valid price for every stock.");
+
+            return new PriceResolutionResult(
+                activeEntries.ToDictionary(entry => entry.Symbol, entry => entry.Price!.Value),
+                UsedCache: false,
+                Message: string.Empty,
+                ShowMessage: false);
+        }
+
+        if (string.IsNullOrWhiteSpace(ApiKeyInput))
+            throw new InvalidOperationException("Enter a Finnhub API key or enable manual prices.");
+
+        StockPriceApi effectiveApi = StockPriceApi.Finnhub;
+        string[] symbols = activeEntries.Select(entry => entry.Symbol).ToArray();
+
+        if (isBrowserOnline)
+        {
+            try
+            {
+                IReadOnlyDictionary<string, decimal> livePrices = await StockCombinationAppService.GetOnlinePricesAsync(
+                    symbols,
+                    effectiveApi,
+                    ApiKeyInput.Trim());
+
+                await SaveCachedPricesAsync(effectiveApi, livePrices);
+                return new PriceResolutionResult(livePrices, UsedCache: false, Message: string.Empty, ShowMessage: false);
+            }
+            catch (Exception ex) when (allowCachedFallback)
+            {
+                IReadOnlyDictionary<string, decimal>? cachedPrices = await TryGetCachedPricesAsync(effectiveApi, symbols);
+                if (cachedPrices is not null)
+                    return new PriceResolutionResult(cachedPrices, UsedCache: true, Message: "Using cached Finnhub prices.", ShowMessage: true);
+
+                throw new InvalidOperationException(BuildPriceLoadingErrorMessage(effectiveApi, ex), ex);
+            }
+        }
+
+        IReadOnlyDictionary<string, decimal>? offlineCachedPrices = await TryGetCachedPricesAsync(effectiveApi, symbols);
+        if (offlineCachedPrices is not null)
+            return new PriceResolutionResult(offlineCachedPrices, UsedCache: true, Message: "You are offline, so cached Finnhub prices were used.", ShowMessage: true);
+
+        UseManualPrices = true;
+        await SaveStateAsync();
+        throw new InvalidOperationException("You are offline and there are no cached prices for this stock list. Enter prices manually to continue.");
+    }
+
+    private void ApplyResolvedPrices(IEnumerable<PortfolioEntry> entries, IReadOnlyDictionary<string, decimal> prices)
+    {
+        foreach (PortfolioEntry entry in entries)
+        {
+            if (prices.TryGetValue(entry.Symbol, out decimal price))
+                entry.Price = price;
+        }
+    }
+
+    private void TryRepriceExistingResults()
+    {
+        if (result is null)
+            return;
+
+        List<PortfolioEntry> activeEntries = GetActiveEntries();
+        if (activeEntries.Count == 0)
+            return;
+
+        bool matchingSymbols = result.StockSymbols.OrderBy(symbol => symbol).SequenceEqual(activeEntries.Select(entry => entry.Symbol).OrderBy(symbol => symbol));
+        bool allPricesAvailable = activeEntries.All(entry => entry.Price.HasValue && entry.Price > 0m);
+
+        if (!matchingSymbols || !allPricesAvailable)
+            return;
+
+        result = StockCombinationAppService.RepriceResult(result, activeEntries);
+    }
+
+    private async Task SaveCachedPricesAsync(StockPriceApi api, IReadOnlyDictionary<string, decimal> prices)
+    {
+        PriceCacheSnapshot cacheSnapshot = await LoadPriceCacheAsync();
+        foreach (KeyValuePair<string, decimal> price in prices)
+        {
+            string cacheKey = BuildPriceCacheKey(api, price.Key);
+            cacheSnapshot.Prices[cacheKey] = new CachedPrice
+            {
+                Price = price.Value,
+                UpdatedAt = DateTimeOffset.UtcNow
+            };
+        }
+
+        await LocalStorage.SetItemAsync(PriceCacheStorageKey, JsonSerializer.Serialize(cacheSnapshot, JsonOptions));
+    }
+
+    private async Task<IReadOnlyDictionary<string, decimal>?> TryGetCachedPricesAsync(StockPriceApi api, IEnumerable<string> symbols)
+    {
+        PriceCacheSnapshot cacheSnapshot = await LoadPriceCacheAsync();
+        Dictionary<string, decimal> cachedPrices = new(StringComparer.OrdinalIgnoreCase);
+
+        foreach (string symbol in symbols)
+        {
+            string cacheKey = BuildPriceCacheKey(api, symbol);
+            if (!cacheSnapshot.Prices.TryGetValue(cacheKey, out CachedPrice? cachedPrice))
+                return null;
+
+            cachedPrices[symbol] = cachedPrice.Price;
+        }
+
+        return cachedPrices;
+    }
+
+    private async Task<PriceCacheSnapshot> LoadPriceCacheAsync()
+    {
+        string? payload = await LocalStorage.GetItemAsync(PriceCacheStorageKey);
+        return string.IsNullOrWhiteSpace(payload)
+            ? new PriceCacheSnapshot()
+            : JsonSerializer.Deserialize<PriceCacheSnapshot>(payload, JsonOptions) ?? new PriceCacheSnapshot();
+    }
+
+    private async Task UpdateOnlineStatusAsync()
+    {
+        isBrowserOnline = await JsRuntime.InvokeAsync<bool>("stockCombinationsUi.isOnline");
+    }
+
+    private void InvalidateSearchResults()
+    {
+        currentGenerator = null;
+        lastGenerationProgress = null;
+        lastGenerationSignature = null;
+        result = null;
+        useCachedPricesForCurrentResult = false;
+    }
+
+    private GenerationResultViewModel RebuildResultForCurrentMaxResults(string priceSourceLabel, bool pricesFromCache)
+    {
+        if (currentGenerator is null || lastGenerationProgress is null)
+            throw new InvalidOperationException("Cannot rebuild results without generator state.");
+
+        CombinationGenerationProgress progress = new(
+            processedCombinations: lastGenerationProgress.ProcessedCombinations,
+            totalCombinations: lastGenerationProgress.TotalCombinations,
+            resultCount: Math.Min(MaxResults, currentGenerator.BestCandidates.Count),
+            desiredResultCount: MaxResults,
+            threshold: lastGenerationProgress.Threshold,
+            usesPortfolioWeights: lastGenerationProgress.UsesPortfolioWeights,
+            currentResults: currentGenerator.BestCandidates.Take(MaxResults).ToArray(),
+            searchCompleted: lastGenerationProgress.SearchCompleted);
+
+        return StockCombinationAppService.BuildResult(
+            currentGenerator,
+            progress,
+            priceSourceLabel,
+            pricesFromCache);
+    }
+
+    private string BuildProgressMessage(CombinationGenerationProgress progress)
+    {
+        string progressTarget = progress.Threshold.HasValue
+            ? string.Format(CultureInfo.InvariantCulture, "max leftover ${0:0.00}", progress.Threshold.Value)
+            : "no leftover limit";
+
+        return string.Format(
+            CultureInfo.InvariantCulture,
+            "Checked {0:N0} of {1:N0} combinations and found {2} of {3} requested results ({4}).",
+            progress.ProcessedCombinations,
+            progress.TotalCombinations,
+            progress.ResultCount,
+            progress.DesiredResultCount,
+            progressTarget);
+    }
+
+    private List<PortfolioEntry> GetActiveEntries()
+        => PortfolioEntries
+            .Where(entry => !string.IsNullOrWhiteSpace(entry.Symbol))
+            .Select(entry =>
+            {
+                entry.Symbol = entry.Symbol.Trim().ToUpperInvariant();
+                return entry;
+            })
+            .ToList();
+
+    private static string GetApiLabel(StockPriceApi api) => "Finnhub";
+
+    private static string BuildPriceLoadingErrorMessage(StockPriceApi api, Exception exception)
+    {
+        string message = exception.Message ?? string.Empty;
+        bool looksLikeBrowserFetchFailure =
+            message.Contains("Failed to fetch", StringComparison.OrdinalIgnoreCase) ||
+            message.Contains("NetworkError", StringComparison.OrdinalIgnoreCase) ||
+            message.Contains("TypeError", StringComparison.OrdinalIgnoreCase);
+
+        if (looksLikeBrowserFetchFailure)
+        {
+            return "Finnhub could not be reached from the browser. Check the API key, network tab, or use manual prices/cached prices.";
+        }
+
+        return $"Unable to load prices from {GetApiLabel(api)}. {message}";
+    }
+
+    private static string BuildPriceCacheKey(StockPriceApi api, string symbol)
+        => string.Concat(api.ToString(), ":", symbol.Trim().ToUpperInvariant());
+
+    private string CreateGenerationSignature(GenerationRequest request)
+    {
+        object signature = new
+        {
+            request.Cash,
+            request.Threshold,
+            UsesManualPrices = UseManualPrices,
+            Api = StockPriceApi.Finnhub,
+            Stocks = request.Stocks
+                .Select(stock => new
                 {
-                    Symbol = entry.Symbol.Trim().ToUpperInvariant(),
-                    Weight = entry.Weight
+                    stock.Symbol,
+                    stock.Weight,
+                    stock.Price
                 })
-                .ToList()
+                .ToArray()
         };
 
-        await LocalStorage.SetItemAsync(TradeSetupStorageKey, JsonSerializer.Serialize(state));
+        return JsonSerializer.Serialize(signature, JsonOptions);
     }
 
-    private void OpenApiKeyModal() => showApiKeyModal = true;
+    public async ValueTask DisposeAsync()
+    {
+        if (generationCancellationTokenSource is not null)
+        {
+            generationCancellationTokenSource.Cancel();
+            generationCancellationTokenSource.Dispose();
+        }
 
-    private void CloseApiKeyModal() => showApiKeyModal = false;
+        await Task.CompletedTask;
+    }
 
-    private sealed record GenerationRequest(decimal Cash, int MaxResults, IReadOnlyList<PortfolioEntry> Stocks);
+    private sealed record GenerationRequest(
+        decimal Cash,
+        int MaxResults,
+        decimal? Threshold,
+        IReadOnlyList<PortfolioEntry> Stocks,
+        string PriceSourceLabel,
+        bool PricesFromCache);
 
-    private sealed class TradeSetupState
+    private sealed class AppStateSnapshot
     {
         public decimal Cash { get; set; }
 
         public int MaxResults { get; set; }
 
-        public List<TradeSetupStockState> Stocks { get; set; } = new();
+        public decimal? Threshold { get; set; }
+
+        public bool UseManualPrices { get; set; }
+
+        public string? ApiKey { get; set; }
+
+        public List<StockState> Stocks { get; set; } = [];
     }
 
-    private sealed class TradeSetupStockState
+    private sealed class StockState
     {
         public string? Symbol { get; set; }
 
-        public int? Weight { get; set; }
+        public decimal? Weight { get; set; }
+
+        public decimal? Price { get; set; }
     }
+
+    private sealed class PriceCacheSnapshot
+    {
+        public Dictionary<string, CachedPrice> Prices { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private sealed class CachedPrice
+    {
+        public decimal Price { get; set; }
+
+        public DateTimeOffset UpdatedAt { get; set; }
+    }
+
+    private sealed record PriceResolutionResult(
+        IReadOnlyDictionary<string, decimal> Prices,
+        bool UsedCache,
+        string Message,
+        bool ShowMessage);
 }

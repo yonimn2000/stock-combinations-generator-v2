@@ -1,10 +1,70 @@
 html,
 body {
-    background-color: var(--bs-tertiary-bg);
+    min-height: 100%;
+    background:
+        radial-gradient(circle at top, rgba(13, 110, 253, 0.08), transparent 32%),
+        var(--bs-tertiary-bg);
+}
+
+body {
+    color: var(--bs-body-color);
 }
 
 main {
-    min-height: 100vh;
+    min-height: calc(100vh - 10rem);
+}
+
+.card,
+.navbar,
+.progress,
+.table,
+.alert {
+    border-color: color-mix(in srgb, var(--bs-border-color) 82%, transparent);
+}
+
+.loading-shell {
+    position: absolute;
+    inset: 18vh 0 auto 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 1rem;
+}
+
+.loading-logo {
+    width: 5rem;
+    height: 5rem;
+    border-radius: 1.4rem;
+    box-shadow: 0 1rem 2rem rgba(0, 0, 0, 0.18);
+}
+
+.loading-progress {
+    display: block;
+    width: 6rem;
+    height: 6rem;
+}
+
+.loading-progress circle {
+    fill: none;
+    stroke: #e0e0e0;
+    stroke-width: 0.6rem;
+    transform-origin: 50% 50%;
+    transform: rotate(-90deg);
+}
+
+.loading-progress circle:last-child {
+    stroke: var(--bs-primary);
+    stroke-dasharray: calc(3.141 * var(--blazor-load-percentage, 0%) * 0.8), 500%;
+    transition: stroke-dasharray 0.05s ease-in-out;
+}
+
+.loading-progress-text {
+    text-align: center;
+    font-weight: 600;
+}
+
+.loading-progress-text:after {
+    content: var(--blazor-load-percentage-text, "Loading");
 }
 
 #blazor-error-ui {
@@ -15,49 +75,15 @@ main {
     box-sizing: border-box;
     display: none;
     left: 0;
-    padding: 0.6rem 1.25rem 0.7rem 1.25rem;
+    padding: 0.6rem 1.25rem 0.7rem;
     position: fixed;
     width: 100%;
     z-index: 1000;
 }
 
-    #blazor-error-ui .dismiss {
-        cursor: pointer;
-        position: absolute;
-        right: 0.75rem;
-        top: 0.5rem;
-    }
-
-.loading-progress {
+#blazor-error-ui .dismiss {
+    cursor: pointer;
     position: absolute;
-    display: block;
-    width: 6rem;
-    height: 6rem;
-    inset: 20vh 0 auto 0;
-    margin: 0 auto;
+    right: 0.75rem;
+    top: 0.5rem;
 }
-
-    .loading-progress circle {
-        fill: none;
-        stroke: #e0e0e0;
-        stroke-width: 0.6rem;
-        transform-origin: 50% 50%;
-        transform: rotate(-90deg);
-    }
-
-        .loading-progress circle:last-child {
-            stroke: var(--bs-primary);
-            stroke-dasharray: calc(3.141 * var(--blazor-load-percentage, 0%) * 0.8), 500%;
-            transition: stroke-dasharray 0.05s ease-in-out;
-        }
-
-.loading-progress-text {
-    position: absolute;
-    text-align: center;
-    font-weight: 600;
-    inset: calc(20vh + 2.5rem) 0 auto 0;
-}
-
-    .loading-progress-text:after {
-        content: var(--blazor-load-percentage-text, "Loading");
-    }

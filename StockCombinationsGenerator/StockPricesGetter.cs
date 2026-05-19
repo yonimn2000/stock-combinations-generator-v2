@@ -9,98 +9,115 @@ using System.Threading.Tasks;
 
 namespace YonatanMankovich.StockCombinationsGenerator
 {
-    /// <summary> Represents an API stock price getter for getting the prices of one or more stocks. </summary>
-    public class StockPricesGetter
+    /// <summary>
+    /// Supported online quote providers.
+    /// </summary>
+    public enum StockPriceApi
     {
-        private IReadOnlyDictionary<string, decimal> Prices { get; set; }
-        private string ApiKey { get; }
-        private HttpClient HttpClient { get; }
+        Finnhub = 1
+    }
 
-        /// <summary> Creates the stock prices getter from the given symbol(s). </summary>
-        /// <param name="apiKey">The <see href="https://finnhub.io"/> API Key.</param>
-        /// <param name="symbols">The stock ticker symbol(s)</param>
-        public StockPricesGetter(string apiKey, params string[] symbols)
-            : this(apiKey, null, symbols)
+    /// <summary>
+    /// Fetches stock prices from the selected online provider.
+    /// </summary>
+    public sealed class StockPricesGetter
+    {
+        private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(15);
+        private readonly HttpClient httpClient;
+
+        public StockPricesGetter(HttpClient httpClient = null)
         {
+            this.httpClient = httpClient ?? new HttpClient();
         }
 
-        /// <summary> Creates the stock prices getter from the given symbol(s) and shared <see cref="HttpClient"/>. </summary>
-        public StockPricesGetter(string apiKey, HttpClient httpClient, params string[] symbols)
+        public async Task<IReadOnlyDictionary<string, decimal>> GetPricesAsync(
+            IEnumerable<string> stockSymbols,
+            StockPriceApi api,
+            string apiKey = null,
+            CancellationToken cancellationToken = default)
         {
-            if (string.IsNullOrWhiteSpace(apiKey))
-                throw new ArgumentException("API key is required.", nameof(apiKey));
+            if (stockSymbols == null)
+                throw new ArgumentNullException(nameof(stockSymbols));
 
-            if (symbols == null || symbols.Length == 0)
-                throw new ArgumentException("At least one symbol is required.", nameof(symbols));
-
-            ApiKey = apiKey.Trim();
-            HttpClient = httpClient ?? new HttpClient();
-            Prices = symbols
-                .Select(symbol => symbol.ToUpperInvariant())
+            string[] normalizedSymbols = stockSymbols
+                .Select(symbol => (symbol ?? string.Empty).Trim().ToUpperInvariant())
+                .Where(symbol => symbol.Length > 0)
                 .Distinct()
-                .ToDictionary(symbol => symbol, _ => -1m);
-        }
+                .ToArray();
 
-        /// <summary> Updates the prices of all the stocks using the online public API. </summary>
-        public void UpdatePrices() => UpdatePricesAsync(CancellationToken.None).GetAwaiter().GetResult();
+            if (normalizedSymbols.Length == 0)
+                throw new ArgumentException("At least one symbol is required.", nameof(stockSymbols));
 
-        /// <summary> Updates the prices of all the stocks using the online public API asynchronously. </summary>
-        public async Task UpdatePricesAsync(CancellationToken cancellationToken = default)
-        {
-            Prices = await GetStockPricesAsync(Prices.Keys, cancellationToken).ConfigureAwait(false);
-        }
-
-        /// <summary> Gets the price of the specified stock ticker symbol. </summary>
-        public decimal this[string symbol]
-        {
-            get
-            {
-                string normalizedSymbol = symbol.ToUpperInvariant();
-                if (!Prices.ContainsKey(normalizedSymbol))
-                    throw new StockSymbolNotFoundException(symbol);
-
-                return Prices[normalizedSymbol];
-            }
-        }
-
-        private async Task<IReadOnlyDictionary<string, decimal>> GetStockPricesAsync(IEnumerable<string> stockSymbols, CancellationToken cancellationToken)
-        {
-            KeyValuePair<string, decimal>[] prices = await Task.WhenAll(
-                stockSymbols.Select(stockSymbol => GetStockPriceAsync(stockSymbol, cancellationToken)))
+            KeyValuePair<string, decimal>[] results = await Task.WhenAll(
+                normalizedSymbols.Select(symbol => GetPriceAsync(symbol, api, apiKey, cancellationToken)))
                 .ConfigureAwait(false);
 
-            return prices.ToDictionary(kvp => kvp.Key, kvp => kvp.Value);
+            return results.ToDictionary(pair => pair.Key, pair => pair.Value);
         }
 
-        private async Task<KeyValuePair<string, decimal>> GetStockPriceAsync(string stockSymbol, CancellationToken cancellationToken)
+        private Task<KeyValuePair<string, decimal>> GetPriceAsync(
+            string stockSymbol,
+            StockPriceApi api,
+            string apiKey,
+            CancellationToken cancellationToken)
         {
-            string apiUrl = $"https://finnhub.io/api/v1/quote?symbol={stockSymbol}&token={ApiKey}";
-            using (HttpResponseMessage response = await HttpClient.GetAsync(apiUrl, cancellationToken).ConfigureAwait(false))
+            switch (api)
             {
-                if (!response.IsSuccessStatusCode)
-                    throw new InvalidOperationException($"Error for {stockSymbol}: {response.StatusCode} - {response.ReasonPhrase}");
-
-                string payload = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
-                decimal price = ExtractValueForCurrentPrice(payload);
-
-                if (price <= 0)
-                    throw new StockSymbolNotFoundException(stockSymbol);
-
-                return new KeyValuePair<string, decimal>(stockSymbol, price);
+                case StockPriceApi.Finnhub:
+                    return GetFinnhubPriceAsync(stockSymbol, apiKey, cancellationToken);
+                default:
+                    throw new InvalidOperationException("Unsupported stock price API.");
             }
         }
 
-        private static decimal ExtractValueForCurrentPrice(string jsonString)
+        private async Task<KeyValuePair<string, decimal>> GetFinnhubPriceAsync(
+            string stockSymbol,
+            string apiKey,
+            CancellationToken cancellationToken)
         {
-            Match match = Regex.Match(jsonString, @"""c""\s*:\s*([\d.]+)");
-            if (!match.Success)
-                throw new InvalidOperationException("Key 'c' was not found in the Finnhub response.");
+            if (string.IsNullOrWhiteSpace(apiKey))
+                throw new InvalidOperationException("Finnhub requires an API key.");
 
-            decimal value;
-            if (!decimal.TryParse(match.Groups[1].Value, NumberStyles.Any, CultureInfo.InvariantCulture, out value))
-                throw new InvalidOperationException("The Finnhub response did not contain a valid current price.");
+            string apiUrl = string.Format(
+                CultureInfo.InvariantCulture,
+                "https://finnhub.io/api/v1/quote?symbol={0}&token={1}",
+                Uri.EscapeDataString(stockSymbol),
+                Uri.EscapeDataString(apiKey.Trim()));
 
-            return value;
+            using (CancellationTokenSource timeoutTokenSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+            {
+                timeoutTokenSource.CancelAfter(RequestTimeout);
+
+                try
+                {
+                    using (HttpResponseMessage response = await httpClient.GetAsync(apiUrl, timeoutTokenSource.Token).ConfigureAwait(false))
+                    {
+                        if (!response.IsSuccessStatusCode)
+                            throw new InvalidOperationException(string.Format(
+                                CultureInfo.InvariantCulture,
+                                "Finnhub error for {0}: {1} - {2}",
+                                stockSymbol,
+                                response.StatusCode,
+                                response.ReasonPhrase));
+
+                        string payload = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                        Match match = Regex.Match(payload, @"""c""\s*:\s*([-]?\d+(\.\d+)?)");
+                        if (!match.Success ||
+                            !decimal.TryParse(match.Groups[1].Value, NumberStyles.Any, CultureInfo.InvariantCulture, out decimal currentPrice) ||
+                            currentPrice <= 0m)
+                        {
+                            throw new StockSymbolNotFoundException(stockSymbol);
+                        }
+
+                        return new KeyValuePair<string, decimal>(stockSymbol, Math.Round(currentPrice, 2));
+                    }
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                {
+                    throw new InvalidOperationException("Finnhub request timed out.");
+                }
+            }
         }
+
     }
 }

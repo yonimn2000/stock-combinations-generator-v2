@@ -3,83 +3,105 @@ using YonatanMankovich.StockCombinationsGenerator;
 
 namespace StockCombinationsGenerator.Web.Services;
 
+/// <summary>
+/// Maps the reusable generator library to UI-friendly models.
+/// </summary>
 public sealed class StockCombinationAppService(HttpClient httpClient)
 {
-    public async Task<GenerationResultViewModel> GenerateAsync(
-        string apiKey,
-        decimal cash,
-        IReadOnlyList<PortfolioEntry> portfolioEntries,
-        int maxResults,
-        Action<CombinationGenerationProgress>? progress = null,
+    private readonly StockPricesGetter stockPricesGetter = new(httpClient);
+
+    public Task<IReadOnlyDictionary<string, decimal>> GetOnlinePricesAsync(
+        IReadOnlyList<string> symbols,
+        StockPriceApi api,
+        string? apiKey,
         CancellationToken cancellationToken = default)
+        => stockPricesGetter.GetPricesAsync(symbols, api, apiKey, cancellationToken);
+
+    public CombinationsGenerator CreateGenerator(decimal cash, IReadOnlyList<PortfolioEntry> portfolioEntries)
     {
-        string[] symbols = portfolioEntries.Select(x => x.Symbol).ToArray();
-        uint[]? weights = portfolioEntries.All(x => x.Weight.HasValue)
-            ? portfolioEntries.Select(x => (uint)x.Weight!.Value).ToArray()
-            : null;
+        Stock[] stocks = portfolioEntries
+            .Select(entry => new Stock
+            {
+                Symbol = entry.Symbol,
+                Price = entry.Price ?? throw new InvalidOperationException($"Missing price for {entry.Symbol}."),
+                PortfolioWeight = entry.Weight
+            })
+            .ToArray();
 
-        CombinationsGenerator generator = await CombinationsGenerator.CreateAsync(
-            apiKey,
-            cash,
-            symbols,
-            weights,
-            httpClient,
-            cancellationToken);
+        return new CombinationsGenerator(cash, stocks);
+    }
 
-        IReadOnlyList<StockQuantity[]> bestCombinations = await generator.GenerateBestCombinationsAsync(
-            maxResults,
-            progress,
-            cancellationToken);
-
+    public GenerationResultViewModel BuildResult(
+        CombinationsGenerator generator,
+        CombinationGenerationProgress progress,
+        string priceSourceLabel,
+        bool pricesFromCache)
+    {
         return new GenerationResultViewModel
         {
             UpdatedAt = DateTimeOffset.Now,
-            Cash = cash,
+            Cash = generator.Cash,
             NumberOfPossibleCombinations = generator.NumberOfPossibleCombinations,
-            StockSymbols = generator.Stocks.Select(x => x.Symbol).ToArray(),
-            Quotes = generator.Stocks
-                .Select(stock => new QuoteViewModel
+            ProcessedCombinations = progress.ProcessedCombinations,
+            DesiredResultCount = progress.DesiredResultCount,
+            SearchCompleted = progress.SearchCompleted,
+            UsesPortfolioWeights = progress.UsesPortfolioWeights,
+            Threshold = progress.Threshold,
+            PriceSourceLabel = priceSourceLabel,
+            PricesFromCache = pricesFromCache,
+            StockSymbols = generator.MaxStockQuantities.Select(position => position.Stock.Symbol).ToArray(),
+            Quotes = generator.MaxStockQuantities
+                .Select(position => new QuoteViewModel
                 {
-                    Symbol = stock.Symbol,
-                    Price = stock.Price,
-                    Weight = stock.PortfolioWeight
+                    Symbol = position.Stock.Symbol,
+                    Price = position.Stock.Price,
+                    Weight = position.Stock.PortfolioWeight
                 })
                 .ToArray(),
-            Combinations = bestCombinations
-                .Select(combination => new CombinationViewModel
+            Combinations = progress.CurrentResults
+                .Select(candidate => new CombinationViewModel
                 {
-                    Holdings = combination
+                    Holdings = candidate.Holdings
                         .Select(holding => new HoldingViewModel
                         {
                             Symbol = holding.Stock.Symbol,
                             Quantity = holding.Quantity,
+                            Price = holding.Stock.Price,
                             Cost = holding.Cost,
-                            AllocationPercent = cash == 0 ? 0 : holding.Cost / cash
+                            AllocationPercent = generator.Cash == 0 ? 0m : holding.Cost / generator.Cash
                         })
                         .ToArray(),
-                    TotalCost = CombinationsGenerator.GetCombinationCost(combination),
-                    LeftoverCash = cash - CombinationsGenerator.GetCombinationCost(combination)
+                    TotalCost = candidate.TotalCost,
+                    LeftoverCash = candidate.LeftoverCash,
+                    WeightDeviation = candidate.WeightDeviation
                 })
                 .ToArray()
         };
     }
 
-    public async Task<GenerationResultViewModel> RefreshPricesAsync(
-        string apiKey,
-        GenerationResultViewModel existingResult,
-        CancellationToken cancellationToken = default)
+    /// <summary>
+    /// Reprices the already found quantities without re-running the search.
+    /// </summary>
+    public GenerationResultViewModel RepriceResult(GenerationResultViewModel existingResult, IReadOnlyList<PortfolioEntry> portfolioEntries)
     {
-        StockPricesGetter pricesGetter = new StockPricesGetter(apiKey, httpClient, existingResult.StockSymbols.ToArray());
-        await pricesGetter.UpdatePricesAsync(cancellationToken);
+        Dictionary<string, PortfolioEntry> entriesBySymbol = portfolioEntries
+            .ToDictionary(entry => entry.Symbol.Trim().ToUpperInvariant(), entry => entry);
 
-        Dictionary<string, QuoteViewModel> updatedQuotesBySymbol = existingResult.Quotes
-            .Select(quote => new QuoteViewModel
+        QuoteViewModel[] updatedQuotes = existingResult.StockSymbols
+            .Select(symbol =>
             {
-                Symbol = quote.Symbol,
-                Price = pricesGetter[quote.Symbol],
-                Weight = quote.Weight
+                PortfolioEntry entry = entriesBySymbol[symbol];
+
+                return new QuoteViewModel
+                {
+                    Symbol = symbol,
+                    Price = entry.Price ?? 0m,
+                    Weight = entry.Weight
+                };
             })
-            .ToDictionary(quote => quote.Symbol, quote => quote);
+            .ToArray();
+
+        Dictionary<string, QuoteViewModel> quotesBySymbol = updatedQuotes.ToDictionary(quote => quote.Symbol, quote => quote);
 
         CombinationViewModel[] updatedCombinations = existingResult.Combinations
             .Select(combination =>
@@ -87,28 +109,44 @@ public sealed class StockCombinationAppService(HttpClient httpClient)
                 HoldingViewModel[] updatedHoldings = combination.Holdings
                     .Select(holding =>
                     {
-                        decimal updatedPrice = updatedQuotesBySymbol[holding.Symbol].Price;
-                        decimal updatedCost = updatedPrice * holding.Quantity;
+                        QuoteViewModel quote = quotesBySymbol[holding.Symbol];
+                        decimal updatedCost = quote.Price * holding.Quantity;
 
                         return new HoldingViewModel
                         {
                             Symbol = holding.Symbol,
                             Quantity = holding.Quantity,
+                            Price = quote.Price,
                             Cost = updatedCost,
-                            AllocationPercent = existingResult.Cash == 0 ? 0 : updatedCost / existingResult.Cash
+                            AllocationPercent = existingResult.Cash == 0 ? 0m : updatedCost / existingResult.Cash
                         };
                     })
                     .ToArray();
 
                 decimal totalCost = updatedHoldings.Sum(holding => holding.Cost);
+                decimal weightDeviation = 0m;
+
+                if (updatedQuotes.All(quote => quote.Weight.HasValue) && updatedQuotes.Length > 1)
+                {
+                    foreach (HoldingViewModel holding in updatedHoldings)
+                    {
+                        QuoteViewModel quote = quotesBySymbol[holding.Symbol];
+                        decimal actualWeight = existingResult.Cash == 0 ? 0m : Math.Round(holding.Cost / existingResult.Cash * 100m, 2);
+                        weightDeviation += Math.Abs(actualWeight - quote.Weight.GetValueOrDefault());
+                    }
+                }
 
                 return new CombinationViewModel
                 {
                     Holdings = updatedHoldings,
                     TotalCost = totalCost,
-                    LeftoverCash = existingResult.Cash - totalCost
+                    LeftoverCash = existingResult.Cash - totalCost,
+                    WeightDeviation = Math.Round(weightDeviation, 2)
                 };
             })
+            .OrderBy(combination => existingResult.UsesPortfolioWeights ? combination.WeightDeviation : combination.LeftoverCash)
+            .ThenBy(combination => combination.LeftoverCash)
+            .ThenByDescending(combination => combination.TotalCost)
             .ToArray();
 
         return new GenerationResultViewModel
@@ -116,8 +154,15 @@ public sealed class StockCombinationAppService(HttpClient httpClient)
             UpdatedAt = DateTimeOffset.Now,
             Cash = existingResult.Cash,
             NumberOfPossibleCombinations = existingResult.NumberOfPossibleCombinations,
+            ProcessedCombinations = existingResult.ProcessedCombinations,
+            DesiredResultCount = existingResult.DesiredResultCount,
+            SearchCompleted = existingResult.SearchCompleted,
+            UsesPortfolioWeights = existingResult.UsesPortfolioWeights,
+            Threshold = existingResult.Threshold,
+            PriceSourceLabel = existingResult.PriceSourceLabel,
+            PricesFromCache = existingResult.PricesFromCache,
             StockSymbols = existingResult.StockSymbols.ToArray(),
-            Quotes = existingResult.StockSymbols.Select(symbol => updatedQuotesBySymbol[symbol]).ToArray(),
+            Quotes = updatedQuotes,
             Combinations = updatedCombinations
         };
     }

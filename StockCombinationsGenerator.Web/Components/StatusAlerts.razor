@@ -1,14 +1,36 @@
-@if (!string.IsNullOrWhiteSpace(InfoMessage))
+@if (!string.IsNullOrWhiteSpace(visibleInfoMessage))
 {
-    <div class="alert alert-info mb-0" role="alert">@InfoMessage</div>
+    <div class="alert alert-info alert-dismissible fade show mb-0" role="alert">
+        @visibleInfoMessage
+        <button type="button" class="btn-close" aria-label="Close" @onclick="DismissInfo"></button>
+    </div>
 }
 
-@if (!string.IsNullOrWhiteSpace(ErrorMessage))
+@if (!string.IsNullOrWhiteSpace(visibleErrorMessage))
 {
-    <div class="alert alert-danger @(string.IsNullOrWhiteSpace(InfoMessage) ? "mb-0" : "mt-3 mb-0")" role="alert">@ErrorMessage</div>
+    <div class="alert alert-danger alert-dismissible fade show @(string.IsNullOrWhiteSpace(visibleInfoMessage) ? "mb-0" : "mt-3 mb-0")" role="alert">
+        @visibleErrorMessage
+        <button type="button" class="btn-close" aria-label="Close" @onclick="DismissError"></button>
+    </div>
 }
 
 @code {
     [Parameter] public string? InfoMessage { get; set; }
     [Parameter] public string? ErrorMessage { get; set; }
+
+    private string? visibleInfoMessage;
+    private string? visibleErrorMessage;
+
+    protected override void OnParametersSet()
+    {
+        if (InfoMessage != visibleInfoMessage)
+            visibleInfoMessage = InfoMessage;
+
+        if (ErrorMessage != visibleErrorMessage)
+            visibleErrorMessage = ErrorMessage;
+    }
+
+    private void DismissInfo() => visibleInfoMessage = null;
+
+    private void DismissError() => visibleErrorMessage = null;
 }

@@ -1,9 +1,11 @@
-<div class="card shadow-sm h-100">
-    <div class="card-body">
-        <div class="d-flex justify-content-between align-items-start gap-2 mb-3">
+<div class="card shadow-sm">
+    <div class="card-body p-4">
+        <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-3">
             <div>
-                <h2 class="h5 mb-1">Best Combinations</h2>
-                <p class="text-body-secondary mb-0">Ranked by weight fit first, then by total cost used.</p>
+                <h2 class="h5 mb-1">Results</h2>
+                <p class="text-body-secondary mb-0">
+                    Ranked by @(Result.UsesPortfolioWeights ? "lowest weight deviation first, then lowest leftover cash." : "lowest leftover cash first.")
+                </p>
             </div>
             <span class="badge text-bg-light border">@Result.Combinations.Count result@(Result.Combinations.Count == 1 ? "" : "s")</span>
         </div>
@@ -11,7 +13,7 @@
         @if (Result.Combinations.Count == 0)
         {
             <div class="alert alert-secondary mb-0" role="alert">
-                No combinations matched the current setup. Try increasing cash or reducing the stock list.
+                No results matched the current threshold yet. Try loosening the threshold or pausing later after more combinations are checked.
             </div>
         }
         else
@@ -22,15 +24,19 @@
                         <tr>
                             @foreach (string symbol in Result.StockSymbols)
                             {
-                                <th>@symbol ($)</th>
+                                <th>@symbol Qty</th>
                             }
                             @foreach (string symbol in Result.StockSymbols)
                             {
-                                <th>@symbol (Q)</th>
+                                <th>@symbol Cost</th>
                             }
                             @foreach (string symbol in Result.StockSymbols)
                             {
-                                <th>@symbol (%)</th>
+                                <th>@symbol %</th>
+                            }
+                            @if (Result.UsesPortfolioWeights)
+                            {
+                                <th>Deviation</th>
                             }
                             <th>Left</th>
                             <th>Cost</th>
@@ -39,18 +45,25 @@
                     <tbody>
                         @foreach (CombinationViewModel combination in Result.Combinations)
                         {
-                            <tr>
-                                @foreach (HoldingViewModel holding in combination.Holdings)
-                                {
-                                    <td>@holding.Cost.ToString("C")</td>
-                                }
+                            bool isSelected = IsSelected(combination);
+                            <tr class="@(isSelected ? "table-primary" : null)"
+                                role="button"
+                                @onclick="@(() => SelectCombination(combination))">
                                 @foreach (HoldingViewModel holding in combination.Holdings)
                                 {
                                     <td>@holding.Quantity.ToString("N0")</td>
                                 }
                                 @foreach (HoldingViewModel holding in combination.Holdings)
                                 {
-                                    <td>@holding.AllocationPercent.ToString("P0")</td>
+                                    <td>@holding.Cost.ToString("C")</td>
+                                }
+                                @foreach (HoldingViewModel holding in combination.Holdings)
+                                {
+                                    <td>@holding.AllocationPercent.ToString("P1")</td>
+                                }
+                                @if (Result.UsesPortfolioWeights)
+                                {
+                                    <td class="fw-semibold">@combination.WeightDeviation.ToString("0.##")</td>
                                 }
                                 <td class="fw-semibold">@combination.LeftoverCash.ToString("C")</td>
                                 <td class="fw-semibold">@combination.TotalCost.ToString("C")</td>
@@ -65,4 +78,30 @@
 
 @code {
     [Parameter, EditorRequired] public GenerationResultViewModel Result { get; set; } = default!;
+
+    private string? selectedCombinationKey;
+
+    protected override void OnParametersSet()
+    {
+        if (Result.Combinations.Count == 0)
+        {
+            selectedCombinationKey = null;
+            return;
+        }
+
+        if (selectedCombinationKey is not null && Result.Combinations.All(combination => BuildCombinationKey(combination) != selectedCombinationKey))
+            selectedCombinationKey = null;
+    }
+
+    private void SelectCombination(CombinationViewModel combination)
+    {
+        string combinationKey = BuildCombinationKey(combination);
+        selectedCombinationKey = selectedCombinationKey == combinationKey ? null : combinationKey;
+    }
+
+    private bool IsSelected(CombinationViewModel combination)
+        => BuildCombinationKey(combination) == selectedCombinationKey;
+
+    private static string BuildCombinationKey(CombinationViewModel combination)
+        => string.Join("|", combination.Holdings.Select(holding => $"{holding.Symbol}:{holding.Quantity}"));
 }

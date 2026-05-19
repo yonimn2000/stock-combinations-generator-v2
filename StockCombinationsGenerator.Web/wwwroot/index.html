@@ -1,43 +1,59 @@
 <!DOCTYPE html>
-<html lang="en" data-bs-theme="dark">
+<html lang="en" data-bs-theme="light">
 
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Stock Combinations Generator</title>
     <meta name="theme-color" content="#0d6efd" />
-    <meta name="description" content="Find stock quantity combinations that use as much of your trade budget as possible with live Finnhub quotes." />
+    <meta name="description" content="Find stock quantity combinations that stay close to your budget or target weights using manual, cached, or live stock prices." />
     <base href="/" />
+    <script>
+        (function () {
+            var storedTheme = window.localStorage.getItem("stock-combinations-generator.theme");
+            var systemTheme = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches
+                ? "dark"
+                : "light";
+            document.documentElement.setAttribute("data-bs-theme", storedTheme || systemTheme);
+        })();
+    </script>
     <link rel="preload" id="webassembly" />
     <link rel="stylesheet" href="lib/bootstrap/dist/css/bootstrap.min.css" />
     <link rel="stylesheet" href="css/app.css" />
-    <link rel="icon" type="image/png" href="favicon.png" />
-    <link rel="manifest" href="manifest.webmanifest" />
-    <link rel="apple-touch-icon" sizes="192x192" href="icon-192.png" />
+    <link rel="icon" type="image/png" href="favicon#[.{fingerprint}].png" />
+    <link rel="manifest" href="manifest#[.{fingerprint}].webmanifest" />
+    <link rel="apple-touch-icon" href="logo#[.{fingerprint}].png" />
     <link href="StockCombinationsGenerator.Web.styles.css" rel="stylesheet" />
     <script type="importmap"></script>
 </head>
 
 <body>
     <div id="app">
-        <svg class="loading-progress">
-            <circle r="40%" cx="50%" cy="50%" />
-            <circle r="40%" cx="50%" cy="50%" />
-        </svg>
-        <div class="loading-progress-text"></div>
+        <div class="loading-shell">
+            <img src="logo.png" alt="Loading logo" class="loading-logo" />
+            <svg class="loading-progress">
+                <circle r="40%" cx="50%" cy="50%" />
+                <circle r="40%" cx="50%" cy="50%" />
+            </svg>
+            <div class="loading-progress-text"></div>
+        </div>
     </div>
 
     <div id="blazor-error-ui">
         An unhandled error has occurred.
         <a href="." class="reload">Reload</a>
-        <span class="dismiss">🗙</span>
+        <span class="dismiss">x</span>
     </div>
+
     <script src="js/storage.js"></script>
+    <script>
+        window.stockCombinationsUi.applyStoredTheme();
+    </script>
     <script src="_framework/blazor.webassembly#[.{fingerprint}].js"></script>
     <script>
-        if ('serviceWorker' in navigator) {
-            window.addEventListener('load', function () {
-                navigator.serviceWorker.register('./service-worker.js');
+        if ("serviceWorker" in navigator) {
+            window.addEventListener("load", function () {
+                navigator.serviceWorker.register("./service-worker.js");
             });
         }
     </script>

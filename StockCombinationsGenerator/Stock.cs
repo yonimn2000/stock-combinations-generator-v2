@@ -1,33 +1,55 @@
-﻿using System;
+using System;
 
 namespace YonatanMankovich.StockCombinationsGenerator
 {
-    /// <summary> Represents a stock with a symbol and price. </summary>
-    public class Stock
+    /// <summary>
+    /// Stock metadata used by the generator.
+    /// </summary>
+    public sealed class Stock
     {
-        private string symbol;
+        private string symbol = string.Empty;
         private decimal price;
-        private uint? portfolioWeight;
+        private decimal? portfolioWeight;
 
-        /// <summary> Gets and sets the stock symbol. Converts to upper case when setting. </summary>
-        public string Symbol { get => symbol; set => symbol = value.ToUpper(); }
+        /// <summary>
+        /// Gets or sets the stock symbol.
+        /// </summary>
+        public string Symbol
+        {
+            get => symbol;
+            set => symbol = (value ?? string.Empty).Trim().ToUpperInvariant();
+        }
 
-        /// <summary> Gets and sets the stock price. Rounds to 2 decimal digits when setting. </summary>
-        public decimal Price { get => price; set => price = Math.Round(value, 2); }
+        /// <summary>
+        /// Gets or sets the price used by the generator.
+        /// </summary>
+        public decimal Price
+        {
+            get => price;
+            set
+            {
+                if (value <= 0)
+                    throw new ArgumentOutOfRangeException(nameof(Price), "Price must be greater than zero.");
 
-        /// <summary> Gets and sets the stock portfolio weight in percent where X = X%. </summary>
-        public uint? PortfolioWeight
+                price = Math.Round(value, 2);
+            }
+        }
+
+        /// <summary>
+        /// Optional target portfolio weight in percent points.
+        /// </summary>
+        public decimal? PortfolioWeight
         {
             get => portfolioWeight;
             set
             {
-                if (value > 100)
-                    throw new ArgumentOutOfRangeException(nameof(PortfolioWeight), "Value was out of range. Accepted range: 0-100");
+                if (value < 0m || value > 100m)
+                    throw new ArgumentOutOfRangeException(nameof(PortfolioWeight), "Weight must be between 0 and 100.");
 
-                portfolioWeight = value;
+                portfolioWeight = value.HasValue ? Math.Round(value.Value, 2) : (decimal?)null;
             }
         }
 
-        public override string ToString() => Symbol + ": $" + Price.ToString("N");
+        public override string ToString() => string.Concat(Symbol, ": ", Price.ToString("C"));
     }
 }

@@ -1,4 +1,45 @@
 @inherits LayoutComponentBase
+@inject IJSRuntime JsRuntime
+
 <div class="app-shell">
-    @Body
+    <nav class="navbar navbar-expand-lg border-bottom sticky-top app-navbar">
+        <div class="container py-2">
+            <a class="navbar-brand d-flex align-items-center gap-3 m-0" href="">
+                <img src="logo.png" alt="Stock Combinations Generator logo" class="app-logo" />
+                <div class="fw-semibold">Stock Combinations Generator</div>
+            </a>
+
+            <button class="btn btn-outline-secondary btn-sm px-2 compact-theme-toggle" title="Toggle dark mode" @onclick="ToggleThemeAsync">@ThemeButtonText</button>
+        </div>
+    </nav>
+
+    <div class="app-shell-body">
+        @Body
+    </div>
+
+    <footer class="border-top">
+        <div class="container py-3 text-center small text-body-secondary">
+            Built @AppBuildInfo.BuildDate
+        </div>
+    </footer>
 </div>
+
+@code {
+    private string currentTheme = "light";
+
+    private string ThemeButtonText => currentTheme == "dark" ? "☀️" : "🌙";
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+            return;
+
+        currentTheme = await JsRuntime.InvokeAsync<string>("stockCombinationsUi.getTheme");
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task ToggleThemeAsync()
+    {
+        currentTheme = await JsRuntime.InvokeAsync<string>("stockCombinationsUi.toggleTheme");
+    }
+}
