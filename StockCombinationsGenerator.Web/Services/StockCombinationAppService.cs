@@ -68,7 +68,7 @@ public sealed class StockCombinationAppService(HttpClient httpClient)
                             Quantity = holding.Quantity,
                             Price = holding.Stock.Price,
                             Cost = holding.Cost,
-                            AllocationPercent = generator.Cash == 0 ? 0m : holding.Cost / generator.Cash
+                            AllocationPercent = candidate.TotalCost == 0m ? 0m : holding.Cost / candidate.TotalCost
                         })
                         .ToArray(),
                     TotalCost = candidate.TotalCost,
@@ -117,13 +117,15 @@ public sealed class StockCombinationAppService(HttpClient httpClient)
                             Symbol = holding.Symbol,
                             Quantity = holding.Quantity,
                             Price = quote.Price,
-                            Cost = updatedCost,
-                            AllocationPercent = existingResult.Cash == 0 ? 0m : updatedCost / existingResult.Cash
+                            Cost = updatedCost
                         };
                     })
                     .ToArray();
 
                 decimal totalCost = updatedHoldings.Sum(holding => holding.Cost);
+                foreach (HoldingViewModel holding in updatedHoldings)
+                    holding.AllocationPercent = totalCost == 0m ? 0m : holding.Cost / totalCost;
+
                 decimal weightDeviation = 0m;
 
                 if (updatedQuotes.All(quote => quote.Weight.HasValue) && updatedQuotes.Length > 1)
@@ -131,7 +133,7 @@ public sealed class StockCombinationAppService(HttpClient httpClient)
                     foreach (HoldingViewModel holding in updatedHoldings)
                     {
                         QuoteViewModel quote = quotesBySymbol[holding.Symbol];
-                        decimal actualWeight = existingResult.Cash == 0 ? 0m : Math.Round(holding.Cost / existingResult.Cash * 100m, 2);
+                        decimal actualWeight = totalCost == 0m ? 0m : Math.Round(holding.Cost / totalCost * 100m, 2);
                         weightDeviation += Math.Abs(actualWeight - quote.Weight.GetValueOrDefault());
                     }
                 }

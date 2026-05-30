@@ -149,6 +149,7 @@ namespace YonatanMankovich.StockCombinationsGenerator
         private bool IsValidCandidate(CombinationCandidate candidate)
             => candidate != null
                 && candidate.TotalCost <= Cash
+                && candidate.TotalCost > 0m
                 && candidate.LeftoverCash > 0m;
 
         private bool MatchesThreshold(CombinationCandidate candidate, decimal? threshold)
@@ -171,7 +172,7 @@ namespace YonatanMankovich.StockCombinationsGenerator
             StockQuantity[] holdings = DecodeCombination(combinationId);
             decimal totalCost = GetCombinationCost(holdings);
             decimal leftoverCash = Cash - totalCost;
-            decimal weightDeviation = CalculateWeightDeviation(holdings);
+            decimal weightDeviation = CalculateWeightDeviation(holdings, totalCost);
 
             return new CombinationCandidate(combinationId, holdings, totalCost, leftoverCash, weightDeviation);
         }
@@ -219,7 +220,7 @@ namespace YonatanMankovich.StockCombinationsGenerator
             return decodedCombination;
         }
 
-        private decimal CalculateWeightDeviation(IEnumerable<StockQuantity> combination)
+        private decimal CalculateWeightDeviation(IEnumerable<StockQuantity> combination, decimal totalCost)
         {
             if (!UsesPortfolioWeights)
                 return 0m;
@@ -227,7 +228,7 @@ namespace YonatanMankovich.StockCombinationsGenerator
             decimal totalDeviation = 0m;
             foreach (StockQuantity position in combination)
             {
-                decimal actualWeight = Cash == 0 ? 0 : Math.Round(position.Cost / Cash * 100m, 2);
+                decimal actualWeight = totalCost == 0m ? 0m : Math.Round(position.Cost / totalCost * 100m, 2);
                 decimal targetWeight = position.Stock.PortfolioWeight ?? 0m;
                 totalDeviation += Math.Abs(actualWeight - targetWeight);
             }
