@@ -22,6 +22,10 @@ main {
     border-color: color-mix(in srgb, var(--bs-border-color) 82%, transparent);
 }
 
+.table .section-separator {
+    border-inline-start: 2px solid color-mix(in srgb, var(--bs-border-color) 95%, transparent);
+}
+
 .loading-shell {
     position: absolute;
     inset: 18vh 0 auto 0;

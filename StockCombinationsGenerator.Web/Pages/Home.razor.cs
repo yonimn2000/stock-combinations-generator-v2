@@ -24,6 +24,7 @@ public partial class Home : ComponentBase, IAsyncDisposable
     private CombinationGenerationProgress? lastGenerationProgress;
     private GenerationResultViewModel? result;
     private string? lastGenerationSignature;
+    private Guid? pendingTickerFocusEntryId;
     private string? errorMessage;
     private string? infoMessage;
     private string progressMessage = "Preparing request...";
@@ -55,7 +56,15 @@ public partial class Home : ComponentBase, IAsyncDisposable
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (!firstRender)
+        {
+            if (pendingTickerFocusEntryId is Guid entryId)
+            {
+                pendingTickerFocusEntryId = null;
+                await JsRuntime.InvokeVoidAsync("stockCombinationsUi.focusTicker", entryId.ToString());
+            }
+
             return;
+        }
 
         await LoadPersistedStateAsync();
         await UpdateOnlineStatusAsync();
@@ -183,7 +192,9 @@ public partial class Home : ComponentBase, IAsyncDisposable
 
     private async Task AddPortfolioEntryAsync()
     {
-        PortfolioEntries.Add(new PortfolioEntry());
+        PortfolioEntry entry = new();
+        PortfolioEntries.Add(entry);
+        pendingTickerFocusEntryId = entry.Id;
         InvalidateSearchResults();
         await SaveStateAsync();
     }

@@ -36,5 +36,16 @@ window.stockCombinationsUi = {
     },
     confirm: function (message) {
         return window.confirm(message);
+    },
+    focusTicker: function (entryId) {
+        var input = document.querySelector('[data-entry-id="' + entryId + '"]');
+        if (!input) {
+            return;
+        }
+
+        input.focus({ preventScroll: true });
+        if (typeof input.select === "function") {
+            input.select();
+        }
     }
 };

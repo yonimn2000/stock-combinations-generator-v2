@@ -9,7 +9,7 @@
                 <div class="fw-semibold">Stock Combinations Generator</div>
             </a>
 
-            <button class="btn btn-outline-secondary btn-sm px-2 compact-theme-toggle" title="Toggle dark mode" @onclick="ToggleThemeAsync">@ThemeButtonText</button>
+            <div style="cursor: pointer;" title="Toggle dark mode" @onclick="ToggleThemeAsync">@ThemeButtonText</div>
         </div>
     </nav>
 
@@ -17,11 +17,11 @@
         @Body
     </div>
 
-    <footer class="border-top">
+    @*<footer class="border-top">
         <div class="container py-3 text-center small text-body-secondary">
             Built @AppBuildInfo.BuildDate
         </div>
-    </footer>
+    </footer>*@
 </div>
 
 @code {

@@ -22,23 +22,23 @@
                 <table class="table table-sm table-striped align-middle mb-0">
                     <thead>
                         <tr>
-                            @foreach (string symbol in Result.StockSymbols)
+                            @for (int index = 0; index < Result.StockSymbols.Count; index++)
                             {
-                                <th>@symbol Qty</th>
+                                <th>@Result.StockSymbols[index] Qty</th>
                             }
-                            @foreach (string symbol in Result.StockSymbols)
+                            @for (int index = 0; index < Result.StockSymbols.Count; index++)
                             {
-                                <th>@symbol Cost</th>
+                                <th class="@(index == 0 ? "section-separator" : null)">@(Result.StockSymbols[index]) Cost</th>
                             }
-                            @foreach (string symbol in Result.StockSymbols)
+                            @for (int index = 0; index < Result.StockSymbols.Count; index++)
                             {
-                                <th>@symbol %</th>
+                                <th class="@(index == 0 ? "section-separator" : null)">@(Result.StockSymbols[index]) %</th>
                             }
                             @if (Result.UsesPortfolioWeights)
                             {
-                                <th>Deviation</th>
+                                <th class="section-separator">Deviation</th>
                             }
-                            <th>Left</th>
+                            <th class="@(Result.UsesPortfolioWeights ? null : "section-separator")">Left</th>
                             <th>Cost</th>
                         </tr>
                     </thead>
@@ -49,23 +49,23 @@
                             <tr class="@(isSelected ? "table-primary" : null)"
                                 role="button"
                                 @onclick="@(() => SelectCombination(combination))">
-                                @foreach (HoldingViewModel holding in combination.Holdings)
+                                @for (int index = 0; index < combination.Holdings.Count; index++)
                                 {
-                                    <td>@holding.Quantity.ToString("N0")</td>
+                                    <td>@combination.Holdings[index].Quantity.ToString("N0")</td>
                                 }
-                                @foreach (HoldingViewModel holding in combination.Holdings)
+                                @for (int index = 0; index < combination.Holdings.Count; index++)
                                 {
-                                    <td>@holding.Cost.ToString("C")</td>
+                                    <td class="@(index == 0 ? "section-separator" : null)">@combination.Holdings[index].Cost.ToString("C")</td>
                                 }
-                                @foreach (HoldingViewModel holding in combination.Holdings)
+                                @for (int index = 0; index < combination.Holdings.Count; index++)
                                 {
-                                    <td>@holding.AllocationPercent.ToString("P1")</td>
+                                    <td class="@(index == 0 ? "section-separator" : null)">@combination.Holdings[index].AllocationPercent.ToString("P1")</td>
                                 }
                                 @if (Result.UsesPortfolioWeights)
                                 {
-                                    <td class="fw-semibold">@combination.WeightDeviation.ToString("0.##")</td>
+                                    <td class="fw-semibold section-separator">@combination.WeightDeviation.ToString("0.##")</td>
                                 }
-                                <td class="fw-semibold">@combination.LeftoverCash.ToString("C")</td>
+                                <td class="fw-semibold @(Result.UsesPortfolioWeights ? null : "section-separator")">@combination.LeftoverCash.ToString("C")</td>
                                 <td class="fw-semibold">@combination.TotalCost.ToString("C")</td>
                             </tr>
                         }

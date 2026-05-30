@@ -111,6 +111,7 @@
                                                    maxlength="10"
                                                    value="@entry.Symbol"
                                                    placeholder="AAPL"
+                                                   data-entry-id="@entry.Id"
                                                    @oninput="@(args => HandleSymbolChanged(entry, args))"
                                                    @onblur="@(args => NormalizeSymbolAsync(entry))" />
                                         </td>
@@ -159,9 +160,6 @@
                     </div>
 
                     <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mt-4">
-                        <div class="small text-body-secondary">
-                            Source: <span class="fw-semibold">@CurrentPriceSourceLabel</span>
-                        </div>
                         <div class="d-flex flex-wrap gap-2">
                             <button class="btn btn-primary" @onclick="GenerateAsync" disabled="@isRunning">@GenerateButtonText</button>
                             @if (isRunning)
@@ -178,8 +176,7 @@
             @if (result is not null)
             {
                 <SummaryCard Result="@result"
-                             IsRefreshing="@isRunning"
-                             OnRefreshPrices="RefreshSetupPricesAsync" />
+                             IsRefreshing="@isRunning" />
             }
             else
             {
