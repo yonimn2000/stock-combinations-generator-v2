@@ -14,7 +14,6 @@ namespace YonatanMankovich.StockCombinationsGenerator
         private const int YieldBatchSize = 5000;
         private const int ProgressReportBatchSize = 100000;
         private readonly List<CombinationCandidate> bestCandidates = new List<CombinationCandidate>();
-        private readonly HashSet<ulong> inspectedCombinationIds = new HashSet<ulong>();
         private readonly Random random = new Random();
         private readonly CombinationCandidateComparer candidateComparer;
         private readonly Stock[] stocks;
@@ -22,7 +21,9 @@ namespace YonatanMankovich.StockCombinationsGenerator
         private readonly decimal[] targetWeights;
         private readonly ulong[] quantityRadices;
         private readonly int stockCount;
-        private ulong sequentialFallbackCursor;
+        private readonly ulong permutationStep;
+        private ulong processedCombinations;
+        private ulong nextCombinationId;
 
         /// <summary>
         /// Creates a generator from already known stock prices.
@@ -66,6 +67,8 @@ namespace YonatanMankovich.StockCombinationsGenerator
             NumberOfPossibleCombinations = CalculateNumberOfPossibleCombinations(MaxStockQuantities);
             UsesPortfolioWeights = MaxStockQuantities.All(x => x.Stock.PortfolioWeight.HasValue) && MaxStockQuantities.Count > 1;
             candidateComparer = new CombinationCandidateComparer(UsesPortfolioWeights);
+            nextCombinationId = NumberOfPossibleCombinations <= 1UL ? 0UL : NextRandomId(NumberOfPossibleCombinations);
+            permutationStep = CreatePermutationStep(NumberOfPossibleCombinations);
         }
 
         /// <summary>
@@ -96,7 +99,7 @@ namespace YonatanMankovich.StockCombinationsGenerator
         /// <summary>
         /// Gets how many unique combinations have already been inspected.
         /// </summary>
-        public ulong ProcessedCombinations => (ulong)inspectedCombinationIds.Count;
+        public ulong ProcessedCombinations => processedCombinations;
 
         /// <summary>
         /// Continues the randomized search until the space is exhausted or the caller pauses it,
@@ -122,11 +125,11 @@ namespace YonatanMankovich.StockCombinationsGenerator
             uint[] quantityBuffer = new uint[stockCount];
             ReportProgress(progress, desiredResultCount, threshold, searchCompleted: false);
 
-            while ((ulong)inspectedCombinationIds.Count < NumberOfPossibleCombinations)
+            while (processedCombinations < NumberOfPossibleCombinations)
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                ulong combinationId = GetNextUniqueCombinationId();
+                ulong combinationId = GetNextCombinationId();
                 decimal totalCost = DecodeCombinationCost(combinationId, quantityBuffer);
 
                 if (IsValidCost(totalCost))
@@ -255,34 +258,15 @@ namespace YonatanMankovich.StockCombinationsGenerator
             return new CombinationCandidate(combinationId, holdings, totalCost, leftoverCash, weightDeviation);
         }
 
-        private ulong GetNextUniqueCombinationId()
+        private ulong GetNextCombinationId()
         {
-            if ((ulong)inspectedCombinationIds.Count >= NumberOfPossibleCombinations)
+            if (processedCombinations >= NumberOfPossibleCombinations)
                 throw new InvalidOperationException("All possible combinations have already been inspected.");
 
-            if ((ulong)inspectedCombinationIds.Count >= NumberOfPossibleCombinations / 2UL)
-                return GetNextSequentialCombinationId();
-
-            for (int attempt = 0; attempt < 8; attempt++)
-            {
-                ulong randomId = NextRandomId(NumberOfPossibleCombinations);
-                if (inspectedCombinationIds.Add(randomId))
-                    return randomId;
-            }
-
-            return GetNextSequentialCombinationId();
-        }
-
-        private ulong GetNextSequentialCombinationId()
-        {
-            while (sequentialFallbackCursor < NumberOfPossibleCombinations)
-            {
-                ulong fallbackId = sequentialFallbackCursor++;
-                if (inspectedCombinationIds.Add(fallbackId))
-                    return fallbackId;
-            }
-
-            throw new InvalidOperationException("Unable to find an uninspected combination id.");
+            ulong combinationId = nextCombinationId;
+            processedCombinations++;
+            nextCombinationId = AddModulo(nextCombinationId, permutationStep, NumberOfPossibleCombinations);
+            return combinationId;
         }
 
         private decimal DecodeCombinationCost(ulong combinationId, uint[] quantities)
@@ -387,6 +371,44 @@ namespace YonatanMankovich.StockCombinationsGenerator
                 if (candidate < limit)
                     return candidate % maxExclusive;
             }
+        }
+
+        private ulong CreatePermutationStep(ulong totalCombinations)
+        {
+            if (totalCombinations <= 2UL)
+                return 1UL;
+
+            for (int attempt = 0; attempt < 64; attempt++)
+            {
+                ulong candidate = NextRandomId(totalCombinations - 1UL) + 1UL;
+                if (GreatestCommonDivisor(candidate, totalCombinations) == 1UL)
+                    return candidate;
+            }
+
+            return 1UL;
+        }
+
+        private static ulong AddModulo(ulong value, ulong increment, ulong modulus)
+        {
+            if (modulus <= 1UL)
+                return 0UL;
+
+            ulong rolloverAt = modulus - increment;
+            return value >= rolloverAt
+                ? value - rolloverAt
+                : value + increment;
+        }
+
+        private static ulong GreatestCommonDivisor(ulong x, ulong y)
+        {
+            while (y != 0UL)
+            {
+                ulong remainder = x % y;
+                x = y;
+                y = remainder;
+            }
+
+            return x;
         }
 
         private sealed class CombinationCandidateComparer : IComparer<CombinationCandidate>
