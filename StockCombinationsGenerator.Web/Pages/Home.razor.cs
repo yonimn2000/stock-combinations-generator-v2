@@ -46,7 +46,12 @@ public partial class Home : ComponentBase, IAsyncDisposable
     private bool CanRefreshPrices => lastRefreshRequestAt is null || DateTimeOffset.UtcNow - lastRefreshRequestAt.Value >= TimeSpan.FromSeconds(2);
     private string ThresholdLabel => "Max Leftover Cash";
     private string ThresholdInput => Threshold?.ToString("0.##", CultureInfo.InvariantCulture) ?? string.Empty;
-    private string GenerateButtonText => result is not null && MaxResults > result.Combinations.Count ? "Find More Results" : "Generate";
+    private string GenerateButtonText => result switch
+    {
+        null => "Generate",
+        { SearchCompleted: true } => "Regenerate",
+        _ => "Find More Results"
+    };
     private string CurrentPriceSourceLabel => UseManualPrices
         ? "Manual prices"
         : useCachedPricesForCurrentResult

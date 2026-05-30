@@ -50,7 +50,7 @@
             {
                 <span>Manual price mode is enabled. Edit the price inputs directly and the current results will reprice immediately.</span>
             }
-            else
+            else if (string.IsNullOrWhiteSpace(ApiKeyInput))
             {
                 <span>
                     Live prices use Finnhub. Get a free API key from <a href="https://finnhub.io/register/free" target="_blank" rel="noopener noreferrer">finnhub.io/register/free</a>.
@@ -98,21 +98,16 @@
         </div>
 
         <div class="d-flex flex-wrap gap-2 mt-3">
+            <button class="btn btn-outline-danger btn-sm" @onclick="ResetAllRequested" disabled="@IsRunning">Reset All</button>
             <button class="btn btn-outline-secondary btn-sm" @onclick="AddPortfolioEntryRequested" disabled="@IsRunning">Add Stock</button>
             <button class="btn btn-outline-secondary btn-sm" @onclick="DistributeWeightsEquallyRequested" disabled="@(IsRunning || PortfolioEntries.Count == 0)">Equal Weights</button>
             <button class="btn btn-outline-secondary btn-sm" @onclick="ClearWeightsRequested" disabled="@IsRunning">Clear Weights</button>
             <button class="btn btn-outline-secondary btn-sm" @onclick="RefreshSetupPricesRequested" disabled="@(IsRunning || UseManualPrices || !CanRefreshPrices)">Refresh Prices</button>
-            <button class="btn btn-outline-danger btn-sm" @onclick="ResetAllRequested" disabled="@IsRunning">Reset All</button>
-        </div>
-
-        <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mt-4">
-            <div class="d-flex flex-wrap gap-2">
-                <button class="btn btn-primary" @onclick="GenerateRequested" disabled="@IsRunning">@GenerateButtonText</button>
-                @if (IsRunning)
-                {
-                    <button class="btn btn-outline-secondary" @onclick="PauseGenerationRequested">Pause</button>
-                }
-            </div>
+            <button class="btn btn-primary btn-sm" @onclick="GenerateRequested" disabled="@IsRunning">@GenerateButtonText</button>
+            @if (IsRunning)
+            {
+                <button class="btn btn-outline-secondary btn-sm" @onclick="PauseGenerationRequested">Pause</button>
+            }
         </div>
     </div>
 </div>

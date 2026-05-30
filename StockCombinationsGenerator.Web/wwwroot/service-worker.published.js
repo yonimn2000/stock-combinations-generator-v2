@@ -42,6 +42,7 @@ self.addEventListener('fetch', event => {
 async function onInstall() {
     const cache = await caches.open(cacheName);
     await cache.addAll(assets.map(asset => new Request(asset.url, { integrity: asset.hash, cache: 'no-cache' })));
+    await self.skipWaiting();
 }
 
 async function onActivate() {

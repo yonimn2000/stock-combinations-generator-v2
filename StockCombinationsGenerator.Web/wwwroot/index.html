@@ -19,7 +19,7 @@
     </script>
     <link rel="preload" id="webassembly" />
     <link rel="stylesheet" href="lib/bootstrap/dist/css/bootstrap.min.css" />
-    <link rel="stylesheet" href="css/app.css" />
+    <link rel="stylesheet" href="css/app#[.{fingerprint}].css" />
     <link rel="icon" type="image/png" href="favicon#[.{fingerprint}].png" />
     <link rel="manifest" href="manifest#[.{fingerprint}].webmanifest" />
     <link rel="apple-touch-icon" href="logo#[.{fingerprint}].png" />
@@ -30,7 +30,7 @@
 <body>
     <div id="app">
         <div class="loading-shell">
-            <img src="logo.png" alt="Loading logo" class="loading-logo" />
+            <img src="logo#[.{fingerprint}].png" alt="Loading logo" class="loading-logo" />
             <svg class="loading-progress">
                 <circle r="40%" cx="50%" cy="50%" />
                 <circle r="40%" cx="50%" cy="50%" />
@@ -45,7 +45,7 @@
         <span class="dismiss">x</span>
     </div>
 
-    <script src="js/storage.js"></script>
+    <script src="js/storage#[.{fingerprint}].js"></script>
     <script>
         window.stockCombinationsUi.applyStoredTheme();
     </script>
