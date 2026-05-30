@@ -1,0 +1,149 @@
+<div class="card shadow-sm h-100">
+    <div class="card-body p-4">
+        <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4">
+            <div>
+                <h1 class="h4 mb-1">Trade Setup</h1>
+                <p class="text-body-secondary mb-0">Build a stock list, choose how prices should be filled, and search for close matches.</p>
+            </div>
+        </div>
+
+        <div class="row g-3">
+            <div class="col-md-4">
+                <label class="form-label">Cash</label>
+                <div class="input-group">
+                    <span class="input-group-text">$</span>
+                    <input class="form-control" type="number" min="0.01" step="0.01" value="@Cash" @oninput="CashChanged" />
+                </div>
+            </div>
+            <div class="col-md-4">
+                <label class="form-label">Results</label>
+                <input class="form-control" type="number" min="1" max="250" step="1" value="@MaxResults" @oninput="MaxResultsChanged" />
+            </div>
+            <div class="col-md-4">
+                <label class="form-label">@ThresholdLabel</label>
+                <div class="input-group">
+                    <span class="input-group-text">$</span>
+                    <input class="form-control" type="number" min="0" step="0.01" value="@ThresholdInput" placeholder="Optional" @oninput="ThresholdChanged" />
+                </div>
+            </div>
+        </div>
+
+        <div class="row g-3 mt-1">
+            <div class="col-lg-4">
+                <div class="form-check form-switch mt-4">
+                    <input id="manual-prices" class="form-check-input" type="checkbox" checked="@UseManualPrices" @onchange="UseManualPricesChanged" />
+                    <label class="form-check-label" for="manual-prices">Use manual prices</label>
+                </div>
+            </div>
+            <div class="col-lg-8">
+                <label class="form-label">Finnhub API Key</label>
+                <input class="form-control"
+                       type="password"
+                       value="@ApiKeyInput"
+                       placeholder="Optional; Only stored on your device"
+                       @oninput="ApiKeyChanged" />
+            </div>
+        </div>
+
+        <div class="mt-3 small text-body-secondary">
+            @if (UseManualPrices)
+            {
+                <span>Manual price mode is enabled. Edit the price inputs directly and the current results will reprice immediately.</span>
+            }
+            else
+            {
+                <span>
+                    Live prices use Finnhub. Get a free API key from <a href="https://finnhub.io/register/free" target="_blank" rel="noopener noreferrer">finnhub.io/register/free</a>.
+                </span>
+            }
+        </div>
+
+        @if (UsesWeights)
+        {
+            <div class="mt-2 small text-body-secondary">
+                Weight targets affect ranking only. The threshold still limits the maximum leftover cash.
+            </div>
+        }
+
+        @if (ShowWeightWarning)
+        {
+            <div class="mt-3 small text-danger fw-semibold">Current total weight: @TotalWeight.ToString("0.##")%</div>
+        }
+
+        <hr />
+
+        <div class="table-responsive">
+            <table class="table table-sm align-middle mb-0">
+                <thead>
+                    <tr>
+                        <th>Ticker</th>
+                        <th class="w-25">Weight %</th>
+                        <th class="w-25">Price</th>
+                        <th class="text-end"></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (PortfolioEntry entry in PortfolioEntries)
+                    {
+                        <PortfolioEntryRow Entry="@entry"
+                                           EntryCount="@PortfolioEntries.Count"
+                                           UseManualPrices="@UseManualPrices"
+                                           IsRunning="@IsRunning"
+                                           EntryChanged="@PortfolioEntryChanged"
+                                           PriceChanged="@PortfolioEntryPriceChanged"
+                                           RemoveRequested="@RemovePortfolioEntryRequested" />
+                    }
+                </tbody>
+            </table>
+        </div>
+
+        <div class="d-flex flex-wrap gap-2 mt-3">
+            <button class="btn btn-outline-secondary btn-sm" @onclick="AddPortfolioEntryRequested" disabled="@IsRunning">Add Stock</button>
+            <button class="btn btn-outline-secondary btn-sm" @onclick="DistributeWeightsEquallyRequested" disabled="@(IsRunning || PortfolioEntries.Count == 0)">Equal Weights</button>
+            <button class="btn btn-outline-secondary btn-sm" @onclick="ClearWeightsRequested" disabled="@IsRunning">Clear Weights</button>
+            <button class="btn btn-outline-secondary btn-sm" @onclick="RefreshSetupPricesRequested" disabled="@(IsRunning || UseManualPrices || !CanRefreshPrices)">Refresh Prices</button>
+            <button class="btn btn-outline-danger btn-sm" @onclick="ResetAllRequested" disabled="@IsRunning">Reset All</button>
+        </div>
+
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mt-4">
+            <div class="d-flex flex-wrap gap-2">
+                <button class="btn btn-primary" @onclick="GenerateRequested" disabled="@IsRunning">@GenerateButtonText</button>
+                @if (IsRunning)
+                {
+                    <button class="btn btn-outline-secondary" @onclick="PauseGenerationRequested">Pause</button>
+                }
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    [Parameter] public decimal Cash { get; set; }
+    [Parameter] public int MaxResults { get; set; }
+    [Parameter] public bool UseManualPrices { get; set; }
+    [Parameter] public string ApiKeyInput { get; set; } = string.Empty;
+    [Parameter] public bool UsesWeights { get; set; }
+    [Parameter] public decimal TotalWeight { get; set; }
+    [Parameter] public bool ShowWeightWarning { get; set; }
+    [Parameter] public bool CanRefreshPrices { get; set; }
+    [Parameter] public bool IsRunning { get; set; }
+    [Parameter, EditorRequired] public IReadOnlyList<PortfolioEntry> PortfolioEntries { get; set; } = Array.Empty<PortfolioEntry>();
+    [Parameter] public string ThresholdLabel { get; set; } = string.Empty;
+    [Parameter] public string ThresholdInput { get; set; } = string.Empty;
+    [Parameter] public string GenerateButtonText { get; set; } = string.Empty;
+    [Parameter, EditorRequired] public EventCallback<ChangeEventArgs> CashChanged { get; set; }
+    [Parameter, EditorRequired] public EventCallback<ChangeEventArgs> MaxResultsChanged { get; set; }
+    [Parameter, EditorRequired] public EventCallback<ChangeEventArgs> ThresholdChanged { get; set; }
+    [Parameter, EditorRequired] public EventCallback<ChangeEventArgs> UseManualPricesChanged { get; set; }
+    [Parameter, EditorRequired] public EventCallback<ChangeEventArgs> ApiKeyChanged { get; set; }
+    [Parameter, EditorRequired] public EventCallback<PortfolioEntry> PortfolioEntryChanged { get; set; }
+    [Parameter, EditorRequired] public EventCallback<PortfolioEntry> PortfolioEntryPriceChanged { get; set; }
+    [Parameter, EditorRequired] public EventCallback<Guid> RemovePortfolioEntryRequested { get; set; }
+    [Parameter, EditorRequired] public EventCallback AddPortfolioEntryRequested { get; set; }
+    [Parameter, EditorRequired] public EventCallback DistributeWeightsEquallyRequested { get; set; }
+    [Parameter, EditorRequired] public EventCallback ClearWeightsRequested { get; set; }
+    [Parameter, EditorRequired] public EventCallback RefreshSetupPricesRequested { get; set; }
+    [Parameter, EditorRequired] public EventCallback ResetAllRequested { get; set; }
+    [Parameter, EditorRequired] public EventCallback GenerateRequested { get; set; }
+    [Parameter, EditorRequired] public EventCallback PauseGenerationRequested { get; set; }
+}

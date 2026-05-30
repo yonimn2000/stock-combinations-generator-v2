@@ -1,0 +1,96 @@
+<tr @key="Entry.Id">
+    <td>
+        <input class="form-control form-control-sm"
+               type="text"
+               maxlength="10"
+               value="@Entry.Symbol"
+               placeholder="AAPL"
+               @oninput="HandleSymbolChanged"
+               @onblur="HandleSymbolBlurred" />
+    </td>
+    <td>
+        <input class="form-control form-control-sm"
+               type="number"
+               min="0"
+               max="100"
+               step="0.01"
+               value="@Entry.Weight"
+               placeholder="Optional"
+               @oninput="HandleWeightChanged" />
+    </td>
+    <td>
+        <div class="input-group input-group-sm">
+            <span class="input-group-text">$</span>
+            <input class="form-control"
+                   type="number"
+                   min="0.01"
+                   step="0.01"
+                   value="@Entry.Price"
+                   placeholder="Price"
+                   disabled="@(!UseManualPrices)"
+                   @oninput="HandlePriceChanged" />
+        </div>
+    </td>
+    <td class="text-end">
+        <button class="btn btn-outline-danger btn-sm"
+                @onclick="RemoveEntry"
+                disabled="@(EntryCount == 1 || IsRunning)">
+            Remove
+        </button>
+    </td>
+</tr>
+
+@code {
+    [Parameter, EditorRequired] public PortfolioEntry Entry { get; set; } = default!;
+    [Parameter] public bool UseManualPrices { get; set; }
+    [Parameter] public bool IsRunning { get; set; }
+    [Parameter] public int EntryCount { get; set; }
+    [Parameter, EditorRequired] public EventCallback<PortfolioEntry> EntryChanged { get; set; }
+    [Parameter, EditorRequired] public EventCallback<PortfolioEntry> PriceChanged { get; set; }
+    [Parameter, EditorRequired] public EventCallback<Guid> RemoveRequested { get; set; }
+
+    private async Task HandleSymbolChanged(ChangeEventArgs args)
+    {
+        Entry.Symbol = (args.Value?.ToString() ?? string.Empty).ToUpperInvariant();
+        await PriceChanged.InvokeAsync(Entry);
+    }
+
+    private async Task HandleSymbolBlurred(FocusEventArgs _)
+    {
+        Entry.Symbol = Entry.Symbol.Trim().ToUpperInvariant();
+        await EntryChanged.InvokeAsync(Entry);
+    }
+
+    private async Task HandleWeightChanged(ChangeEventArgs args)
+    {
+        string? rawValue = args.Value?.ToString();
+        if (string.IsNullOrWhiteSpace(rawValue))
+        {
+            Entry.Weight = null;
+        }
+        else if (decimal.TryParse(rawValue, out decimal weight))
+        {
+            Entry.Weight = Math.Round(Math.Clamp(weight, 0m, 100m), 2);
+        }
+
+        await EntryChanged.InvokeAsync(Entry);
+    }
+
+    private async Task HandlePriceChanged(ChangeEventArgs args)
+    {
+        string? rawValue = args.Value?.ToString();
+        if (string.IsNullOrWhiteSpace(rawValue))
+        {
+            Entry.Price = null;
+        }
+        else if (decimal.TryParse(rawValue, out decimal price))
+        {
+            Entry.Price = Math.Round(Math.Max(0m, price), 2);
+        }
+
+        await EntryChanged.InvokeAsync(Entry);
+    }
+
+    private Task RemoveEntry()
+        => RemoveRequested.InvokeAsync(Entry.Id);
+}

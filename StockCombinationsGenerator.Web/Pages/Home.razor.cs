@@ -213,48 +213,14 @@ public partial class Home : ComponentBase, IAsyncDisposable
         await SaveStateAsync();
     }
 
-    private async Task HandleSymbolChanged(PortfolioEntry entry, ChangeEventArgs args)
+    private async Task HandlePortfolioEntryChanged(PortfolioEntry entry)
     {
-        entry.Symbol = (args.Value?.ToString() ?? string.Empty).ToUpperInvariant();
         InvalidateSearchResults();
         await SaveStateAsync();
     }
 
-    private async Task NormalizeSymbolAsync(PortfolioEntry entry)
+    private async Task HandlePortfolioPriceChanged(PortfolioEntry entry)
     {
-        entry.Symbol = entry.Symbol.Trim().ToUpperInvariant();
-        InvalidateSearchResults();
-        await SaveStateAsync();
-    }
-
-    private async Task HandleWeightChanged(PortfolioEntry entry, ChangeEventArgs args)
-    {
-        string? rawValue = args.Value?.ToString();
-        if (string.IsNullOrWhiteSpace(rawValue))
-        {
-            entry.Weight = null;
-        }
-        else if (decimal.TryParse(rawValue, out decimal weight))
-        {
-            entry.Weight = Math.Round(Math.Clamp(weight, 0m, 100m), 2);
-        }
-
-        InvalidateSearchResults();
-        await SaveStateAsync();
-    }
-
-    private async Task HandlePriceChanged(PortfolioEntry entry, ChangeEventArgs args)
-    {
-        string? rawValue = args.Value?.ToString();
-        if (string.IsNullOrWhiteSpace(rawValue))
-        {
-            entry.Price = null;
-        }
-        else if (decimal.TryParse(rawValue, out decimal price))
-        {
-            entry.Price = Math.Round(Math.Max(0m, price), 2);
-        }
-
         TryRepriceExistingResults();
         await SaveStateAsync();
     }
