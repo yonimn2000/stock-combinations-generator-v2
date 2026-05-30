@@ -1,8 +1,8 @@
-# Stock Combinations Generator
+# Stock Combinations Generator v2
 
 Stock Combinations Generator is a Blazor WebAssembly app for finding stock share-count combinations that stay close to a cash target or a set of target portfolio weights.
 
-Try it [here](https://stocks.yman.dev)!
+**Try it [here](https://stocks.yman.dev)!**
 
 This is my first almost fully AI generated project, built with Codex and based on my older project: [yonimn2000/stock-combinations-generator](https://github.com/yonimn2000/stock-combinations-generator).
 
@@ -41,6 +41,14 @@ This is my first almost fully AI generated project, built with Codex and based o
 
 ## Screenshots
 
+### Leftover Mode
+
 ![screenshot1](media/screenshotA.png)
 
 ![screenshot2](media/screenshotB.png)
+
+### Weight Mode
+
+![screenshot1](media/screenshotA-weighted.png)
+
+![screenshot2](media/screenshotB-weighted.png)
