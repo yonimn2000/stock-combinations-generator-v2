@@ -1,10 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>netstandard2.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <AssemblyName>YonatanMankovich.StockCombinationsGenerator</AssemblyName>
     <Authors>Yonatan Mankovich</Authors>
-    <Copyright>Copyright © 2021 Yonatan Mankovich</Copyright>
+    <Copyright>Copyright © 2026 Yonatan Mankovich</Copyright>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
     <RootNamespace>YonatanMankovich.StockCombinationsGenerator</RootNamespace>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>

@@ -11,11 +11,17 @@ namespace YonatanMankovich.StockCombinationsGenerator
     /// </summary>
     public sealed class CombinationsGenerator
     {
-        private const int ProgressReportBatchSize = 500;
+        private const int YieldBatchSize = 5000;
+        private const int ProgressReportBatchSize = 100000;
         private readonly List<CombinationCandidate> bestCandidates = new List<CombinationCandidate>();
         private readonly HashSet<ulong> inspectedCombinationIds = new HashSet<ulong>();
         private readonly Random random = new Random();
         private readonly CombinationCandidateComparer candidateComparer;
+        private readonly Stock[] stocks;
+        private readonly decimal[] stockPrices;
+        private readonly decimal[] targetWeights;
+        private readonly ulong[] quantityRadices;
+        private readonly int stockCount;
         private ulong sequentialFallbackCursor;
 
         /// <summary>
@@ -42,9 +48,24 @@ namespace YonatanMankovich.StockCombinationsGenerator
                 })
                 .ToArray();
 
+            stockCount = MaxStockQuantities.Count;
+            this.stocks = new Stock[stockCount];
+            stockPrices = new decimal[stockCount];
+            targetWeights = new decimal[stockCount];
+            quantityRadices = new ulong[stockCount];
+
+            for (int index = 0; index < stockCount; index++)
+            {
+                StockQuantity maxQuantity = MaxStockQuantities[index];
+                this.stocks[index] = maxQuantity.Stock;
+                stockPrices[index] = maxQuantity.Stock.Price;
+                targetWeights[index] = maxQuantity.Stock.PortfolioWeight ?? 0m;
+                quantityRadices[index] = maxQuantity.Quantity + 1UL;
+            }
+
             NumberOfPossibleCombinations = CalculateNumberOfPossibleCombinations(MaxStockQuantities);
             UsesPortfolioWeights = MaxStockQuantities.All(x => x.Stock.PortfolioWeight.HasValue) && MaxStockQuantities.Count > 1;
-            candidateComparer = new CombinationCandidateComparer(Cash, UsesPortfolioWeights);
+            candidateComparer = new CombinationCandidateComparer(UsesPortfolioWeights);
         }
 
         /// <summary>
@@ -96,7 +117,9 @@ namespace YonatanMankovich.StockCombinationsGenerator
             while (bestCandidates.Count > desiredResultCount)
                 bestCandidates.RemoveAt(bestCandidates.Count - 1);
 
+            ulong inspectedSinceLastYield = 0;
             ulong inspectedSinceLastReport = 0;
+            uint[] quantityBuffer = new uint[stockCount];
             ReportProgress(progress, desiredResultCount, threshold, searchCompleted: false);
 
             while ((ulong)inspectedCombinationIds.Count < NumberOfPossibleCombinations)
@@ -104,17 +127,48 @@ namespace YonatanMankovich.StockCombinationsGenerator
                 cancellationToken.ThrowIfCancellationRequested();
 
                 ulong combinationId = GetNextUniqueCombinationId();
-                CombinationCandidate candidate = EvaluateCombination(combinationId);
+                decimal totalCost = DecodeCombinationCost(combinationId, quantityBuffer);
 
-                if (IsValidCandidate(candidate) && MatchesThreshold(candidate, threshold))
-                    TryAddCandidate(candidate, desiredResultCount);
+                if (IsValidCost(totalCost))
+                {
+                    decimal leftoverCash = Cash - totalCost;
+
+                    if (MatchesThreshold(leftoverCash, threshold))
+                    {
+                        decimal weightDeviation = CalculateWeightDeviation(quantityBuffer, totalCost);
+
+                        if (CanImproveBestCandidates(
+                            combinationId,
+                            quantityBuffer,
+                            totalCost,
+                            leftoverCash,
+                            weightDeviation,
+                            desiredResultCount))
+                        {
+                            CombinationCandidate candidate = CreateCandidate(
+                                combinationId,
+                                quantityBuffer,
+                                totalCost,
+                                leftoverCash,
+                                weightDeviation);
+
+                            TryAddCandidate(candidate, desiredResultCount);
+                        }
+                    }
+                }
 
                 inspectedSinceLastReport++;
+                inspectedSinceLastYield++;
 
                 if (inspectedSinceLastReport >= ProgressReportBatchSize)
                 {
                     inspectedSinceLastReport = 0;
                     ReportProgress(progress, desiredResultCount, threshold, searchCompleted: false);
+                }
+
+                if (inspectedSinceLastYield >= YieldBatchSize)
+                {
+                    inspectedSinceLastYield = 0;
                     await Task.Yield();
                 }
             }
@@ -146,14 +200,27 @@ namespace YonatanMankovich.StockCombinationsGenerator
                 searchCompleted: searchCompleted));
         }
 
-        private bool IsValidCandidate(CombinationCandidate candidate)
-            => candidate != null
-                && candidate.TotalCost <= Cash
-                && candidate.TotalCost > 0m
-                && candidate.LeftoverCash > 0m;
+        private bool IsValidCost(decimal totalCost)
+            => totalCost > 0m && totalCost < Cash;
 
-        private bool MatchesThreshold(CombinationCandidate candidate, decimal? threshold)
-            => !threshold.HasValue || candidate.LeftoverCash <= threshold.Value;
+        private bool MatchesThreshold(decimal leftoverCash, decimal? threshold)
+            => !threshold.HasValue || leftoverCash <= threshold.Value;
+
+        private bool CanImproveBestCandidates(
+            ulong combinationId,
+            uint[] quantities,
+            decimal totalCost,
+            decimal leftoverCash,
+            decimal weightDeviation,
+            int desiredResultCount)
+            => bestCandidates.Count < desiredResultCount
+                || CompareToExistingCandidate(
+                    combinationId,
+                    quantities,
+                    totalCost,
+                    leftoverCash,
+                    weightDeviation,
+                    bestCandidates[bestCandidates.Count - 1]) < 0;
 
         private void TryAddCandidate(CombinationCandidate candidate, int desiredResultCount)
         {
@@ -167,12 +234,23 @@ namespace YonatanMankovich.StockCombinationsGenerator
                 bestCandidates.RemoveAt(bestCandidates.Count - 1);
         }
 
-        private CombinationCandidate EvaluateCombination(ulong combinationId)
+        private CombinationCandidate CreateCandidate(
+            ulong combinationId,
+            uint[] quantities,
+            decimal totalCost,
+            decimal leftoverCash,
+            decimal weightDeviation)
         {
-            StockQuantity[] holdings = DecodeCombination(combinationId);
-            decimal totalCost = GetCombinationCost(holdings);
-            decimal leftoverCash = Cash - totalCost;
-            decimal weightDeviation = CalculateWeightDeviation(holdings, totalCost);
+            StockQuantity[] holdings = new StockQuantity[stockCount];
+
+            for (int index = 0; index < stockCount; index++)
+            {
+                holdings[index] = new StockQuantity
+                {
+                    Stock = stocks[index],
+                    Quantity = quantities[index]
+                };
+            }
 
             return new CombinationCandidate(combinationId, holdings, totalCost, leftoverCash, weightDeviation);
         }
@@ -182,13 +260,21 @@ namespace YonatanMankovich.StockCombinationsGenerator
             if ((ulong)inspectedCombinationIds.Count >= NumberOfPossibleCombinations)
                 throw new InvalidOperationException("All possible combinations have already been inspected.");
 
-            for (int attempt = 0; attempt < 32; attempt++)
+            if ((ulong)inspectedCombinationIds.Count >= NumberOfPossibleCombinations / 2UL)
+                return GetNextSequentialCombinationId();
+
+            for (int attempt = 0; attempt < 8; attempt++)
             {
                 ulong randomId = NextRandomId(NumberOfPossibleCombinations);
                 if (inspectedCombinationIds.Add(randomId))
                     return randomId;
             }
 
+            return GetNextSequentialCombinationId();
+        }
+
+        private ulong GetNextSequentialCombinationId()
+        {
             while (sequentialFallbackCursor < NumberOfPossibleCombinations)
             {
                 ulong fallbackId = sequentialFallbackCursor++;
@@ -199,41 +285,75 @@ namespace YonatanMankovich.StockCombinationsGenerator
             throw new InvalidOperationException("Unable to find an uninspected combination id.");
         }
 
-        private StockQuantity[] DecodeCombination(ulong combinationId)
+        private decimal DecodeCombinationCost(ulong combinationId, uint[] quantities)
         {
-            StockQuantity[] decodedCombination = new StockQuantity[MaxStockQuantities.Count];
+            decimal totalCost = 0m;
 
-            for (int index = 0; index < MaxStockQuantities.Count; index++)
+            for (int index = 0; index < stockCount; index++)
             {
-                StockQuantity maxQuantity = MaxStockQuantities[index];
-                uint quantity = (uint)(combinationId % (maxQuantity.Quantity + 1UL));
+                ulong radix = quantityRadices[index];
+                uint quantity = (uint)(combinationId % radix);
 
-                decodedCombination[index] = new StockQuantity
-                {
-                    Stock = maxQuantity.Stock,
-                    Quantity = quantity
-                };
+                quantities[index] = quantity;
+                if (quantity > 0)
+                    totalCost += quantity * stockPrices[index];
 
-                combinationId /= maxQuantity.Quantity + 1UL;
+                if (totalCost >= Cash)
+                    return totalCost;
+
+                combinationId /= radix;
             }
 
-            return decodedCombination;
+            return totalCost;
         }
 
-        private decimal CalculateWeightDeviation(IEnumerable<StockQuantity> combination, decimal totalCost)
+        private decimal CalculateWeightDeviation(uint[] quantities, decimal totalCost)
         {
             if (!UsesPortfolioWeights)
                 return 0m;
 
             decimal totalDeviation = 0m;
-            foreach (StockQuantity position in combination)
+            for (int index = 0; index < stockCount; index++)
             {
-                decimal actualWeight = totalCost == 0m ? 0m : Math.Round(position.Cost / totalCost * 100m, 2);
-                decimal targetWeight = position.Stock.PortfolioWeight ?? 0m;
-                totalDeviation += Math.Abs(actualWeight - targetWeight);
+                decimal cost = quantities[index] * stockPrices[index];
+                decimal actualWeight = Math.Round(cost / totalCost * 100m, 2);
+                totalDeviation += Math.Abs(actualWeight - targetWeights[index]);
             }
 
             return Math.Round(totalDeviation, 2);
+        }
+
+        private int CompareToExistingCandidate(
+            ulong combinationId,
+            uint[] quantities,
+            decimal totalCost,
+            decimal leftoverCash,
+            decimal weightDeviation,
+            CombinationCandidate existing)
+        {
+            int primaryComparison = UsesPortfolioWeights
+                ? weightDeviation.CompareTo(existing.WeightDeviation)
+                : leftoverCash.CompareTo(existing.LeftoverCash);
+
+            if (primaryComparison != 0)
+                return primaryComparison;
+
+            int secondaryComparison = leftoverCash.CompareTo(existing.LeftoverCash);
+            if (secondaryComparison != 0)
+                return secondaryComparison;
+
+            int costComparison = existing.TotalCost.CompareTo(totalCost);
+            if (costComparison != 0)
+                return costComparison;
+
+            for (int index = 0; index < stockCount; index++)
+            {
+                int quantityComparison = existing.Holdings[index].Quantity.CompareTo(quantities[index]);
+                if (quantityComparison != 0)
+                    return quantityComparison;
+            }
+
+            return combinationId.CompareTo(existing.CombinationId);
         }
 
         private static ulong CalculateNumberOfPossibleCombinations(IEnumerable<StockQuantity> maxStockQuantities)
@@ -271,12 +391,10 @@ namespace YonatanMankovich.StockCombinationsGenerator
 
         private sealed class CombinationCandidateComparer : IComparer<CombinationCandidate>
         {
-            private readonly decimal cash;
             private readonly bool usesPortfolioWeights;
 
-            public CombinationCandidateComparer(decimal cash, bool usesPortfolioWeights)
+            public CombinationCandidateComparer(bool usesPortfolioWeights)
             {
-                this.cash = cash;
                 this.usesPortfolioWeights = usesPortfolioWeights;
             }
 

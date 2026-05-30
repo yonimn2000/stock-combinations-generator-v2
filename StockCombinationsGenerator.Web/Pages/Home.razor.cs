@@ -12,6 +12,7 @@ public partial class Home : ComponentBase, IAsyncDisposable
 {
     private const string AppStateStorageKey = "stock-combinations-generator.app-state";
     private const string PriceCacheStorageKey = "stock-combinations-generator.price-cache";
+    private static readonly TimeSpan GenerationUiUpdateInterval = TimeSpan.FromMilliseconds(500);
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     [Inject] private IJSRuntime JsRuntime { get; set; } = default!;
@@ -33,6 +34,7 @@ public partial class Home : ComponentBase, IAsyncDisposable
     private bool isBrowserOnline = true;
     private bool useCachedPricesForCurrentResult;
     private DateTimeOffset? lastRefreshRequestAt;
+    private DateTimeOffset lastGenerationUiUpdateAt = DateTimeOffset.MinValue;
 
     private string ApiKeyInput { get; set; } = string.Empty;
     private decimal Cash { get; set; } = 500m;
@@ -299,11 +301,12 @@ public partial class Home : ComponentBase, IAsyncDisposable
         isRunning = true;
         progressPercent = 0;
         progressMessage = "Loading stock prices...";
+        GenerationRequest? request = null;
         await InvokeAsync(StateHasChanged);
 
         try
         {
-            GenerationRequest? request = await BuildGenerationRequestAsync();
+            request = await BuildGenerationRequestAsync();
             if (request is null)
                 return;
 
@@ -324,6 +327,7 @@ public partial class Home : ComponentBase, IAsyncDisposable
 
             progressPercent = 0;
             progressMessage = "Searching random stock combinations...";
+            lastGenerationUiUpdateAt = DateTimeOffset.MinValue;
 
             await currentGenerator!.SearchAsync(
                 request.MaxResults,
@@ -331,21 +335,20 @@ public partial class Home : ComponentBase, IAsyncDisposable
                 progress =>
                 {
                     lastGenerationProgress = progress;
-                    progressPercent = progress.PercentComplete;
-                    progressMessage = BuildProgressMessage(progress);
-                    result = StockCombinationAppService.BuildResult(
-                        currentGenerator,
-                        progress,
-                        request.PriceSourceLabel,
-                        request.PricesFromCache);
 
-                    _ = InvokeAsync(StateHasChanged);
+                    if (!ShouldUpdateGenerationUi(progress))
+                        return;
+
+                    ApplyGenerationProgress(progress, request);
                 },
                 generationCancellationTokenSource.Token);
 
         }
         catch (OperationCanceledException)
         {
+            if (currentGenerator is not null && request is not null)
+                ApplyGenerationProgress(CreateCurrentGenerationProgress(currentGenerator, request, searchCompleted: false), request);
+
             if (result is null)
                 infoMessage = "Calculation paused before any results were found.";
         }
@@ -359,6 +362,46 @@ public partial class Home : ComponentBase, IAsyncDisposable
             await InvokeAsync(StateHasChanged);
         }
     }
+
+    private bool ShouldUpdateGenerationUi(CombinationGenerationProgress progress)
+    {
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        if (progress.SearchCompleted || result is null || now - lastGenerationUiUpdateAt >= GenerationUiUpdateInterval)
+        {
+            lastGenerationUiUpdateAt = now;
+            return true;
+        }
+
+        return false;
+    }
+
+    private void ApplyGenerationProgress(CombinationGenerationProgress progress, GenerationRequest request)
+    {
+        lastGenerationProgress = progress;
+        progressPercent = progress.PercentComplete;
+        progressMessage = BuildProgressMessage(progress);
+        result = StockCombinationAppService.BuildResult(
+            currentGenerator!,
+            progress,
+            request.PriceSourceLabel,
+            request.PricesFromCache);
+
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    private CombinationGenerationProgress CreateCurrentGenerationProgress(
+        CombinationsGenerator generator,
+        GenerationRequest request,
+        bool searchCompleted)
+        => new(
+            processedCombinations: generator.ProcessedCombinations,
+            totalCombinations: generator.NumberOfPossibleCombinations,
+            resultCount: Math.Min(request.MaxResults, generator.BestCandidates.Count),
+            desiredResultCount: request.MaxResults,
+            threshold: request.Threshold,
+            usesPortfolioWeights: generator.UsesPortfolioWeights,
+            currentResults: generator.BestCandidates.Take(request.MaxResults).ToArray(),
+            searchCompleted: searchCompleted);
 
     private async Task RefreshSetupPricesAsync()
     {
