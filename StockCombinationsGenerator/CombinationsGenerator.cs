@@ -13,11 +13,14 @@ namespace YonatanMankovich.StockCombinationsGenerator
     {
         private const int YieldBatchSize = 5000;
         private const int ProgressReportBatchSize = 100000;
+        private const int ExactCostSearchYieldBatchSize = 100000;
+        private const int MaxExactCostSearchCashCents = 2000000;
         private readonly List<CombinationCandidate> bestCandidates = new List<CombinationCandidate>();
         private readonly Random random = new Random();
         private readonly CombinationCandidateComparer candidateComparer;
         private readonly Stock[] stocks;
         private readonly decimal[] stockPrices;
+        private readonly int[] stockPriceCents;
         private readonly decimal[] targetWeights;
         private readonly ulong[] quantityRadices;
         private readonly int stockCount;
@@ -52,6 +55,7 @@ namespace YonatanMankovich.StockCombinationsGenerator
             stockCount = MaxStockQuantities.Count;
             this.stocks = new Stock[stockCount];
             stockPrices = new decimal[stockCount];
+            stockPriceCents = new int[stockCount];
             targetWeights = new decimal[stockCount];
             quantityRadices = new ulong[stockCount];
 
@@ -60,6 +64,7 @@ namespace YonatanMankovich.StockCombinationsGenerator
                 StockQuantity maxQuantity = MaxStockQuantities[index];
                 this.stocks[index] = maxQuantity.Stock;
                 stockPrices[index] = maxQuantity.Stock.Price;
+                stockPriceCents[index] = MoneyToCents(maxQuantity.Stock.Price);
                 targetWeights[index] = maxQuantity.Stock.PortfolioWeight ?? 0m;
                 quantityRadices[index] = maxQuantity.Quantity + 1UL;
             }
@@ -119,6 +124,15 @@ namespace YonatanMankovich.StockCombinationsGenerator
 
             while (bestCandidates.Count > desiredResultCount)
                 bestCandidates.RemoveAt(bestCandidates.Count - 1);
+
+            if (CanUseExactCostSearch(threshold, out int minCostCents, out int maxCostCents))
+                return await SearchExactCostAsync(
+                    desiredResultCount,
+                    threshold,
+                    minCostCents,
+                    maxCostCents,
+                    progress,
+                    cancellationToken);
 
             ulong inspectedSinceLastYield = 0;
             ulong inspectedSinceLastReport = 0;
@@ -186,6 +200,154 @@ namespace YonatanMankovich.StockCombinationsGenerator
         public static decimal GetCombinationCost(IEnumerable<StockQuantity> combination)
             => combination?.Sum(position => position.Cost) ?? 0m;
 
+        private async Task<IReadOnlyList<CombinationCandidate>> SearchExactCostAsync(
+            int desiredResultCount,
+            decimal? threshold,
+            int minCostCents,
+            int maxCostCents,
+            Action<CombinationGenerationProgress> progress,
+            CancellationToken cancellationToken)
+        {
+            bestCandidates.Clear();
+            processedCombinations = 0UL;
+            ReportProgress(progress, desiredResultCount, threshold, searchCompleted: false);
+
+            if (minCostCents <= maxCostCents)
+            {
+                bool[][] reachableCosts = await BuildReachableCostTableAsync(maxCostCents, cancellationToken);
+                uint[] quantities = new uint[stockCount];
+
+                int inspectedCostsSinceLastYield = 0;
+                for (int costCents = maxCostCents; costCents >= minCostCents && bestCandidates.Count < desiredResultCount; costCents--)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+
+                    if (reachableCosts[0][costCents])
+                        CollectExactCostCandidates(
+                            reachableCosts,
+                            stockIndex: 0,
+                            remainingCostCents: costCents,
+                            totalCostCents: costCents,
+                            quantities: quantities,
+                            desiredResultCount: desiredResultCount);
+
+                    inspectedCostsSinceLastYield++;
+                    if (inspectedCostsSinceLastYield >= YieldBatchSize)
+                    {
+                        inspectedCostsSinceLastYield = 0;
+                        await Task.Yield();
+                    }
+                }
+            }
+
+            processedCombinations = NumberOfPossibleCombinations;
+            ReportProgress(progress, desiredResultCount, threshold, searchCompleted: true);
+            return BestCandidates;
+        }
+
+        private async Task<bool[][]> BuildReachableCostTableAsync(int maxCostCents, CancellationToken cancellationToken)
+        {
+            bool[][] reachableCosts = new bool[stockCount + 1][];
+            reachableCosts[stockCount] = new bool[maxCostCents + 1];
+            reachableCosts[stockCount][0] = true;
+
+            for (int stockIndex = stockCount - 1; stockIndex >= 0; stockIndex--)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                bool[] nextReachableCosts = reachableCosts[stockIndex + 1];
+                bool[] currentReachableCosts = new bool[maxCostCents + 1];
+                int stockPriceCentValue = stockPriceCents[stockIndex];
+                int maxUsefulQuantity = GetUsefulMaxQuantity(stockIndex, maxCostCents);
+                int visitedAmountsSinceLastYield = 0;
+
+                for (int residue = 0; residue < stockPriceCentValue && residue <= maxCostCents; residue++)
+                {
+                    int reachableCostsInWindow = 0;
+                    int step = 0;
+
+                    for (int amount = residue; amount <= maxCostCents; amount += stockPriceCentValue, step++)
+                    {
+                        if (nextReachableCosts[amount])
+                            reachableCostsInWindow++;
+
+                        int expiredStep = step - maxUsefulQuantity - 1;
+                        if (expiredStep >= 0 && nextReachableCosts[residue + expiredStep * stockPriceCentValue])
+                            reachableCostsInWindow--;
+
+                        currentReachableCosts[amount] = reachableCostsInWindow > 0;
+
+                        visitedAmountsSinceLastYield++;
+                        if (visitedAmountsSinceLastYield >= ExactCostSearchYieldBatchSize)
+                        {
+                            visitedAmountsSinceLastYield = 0;
+                            cancellationToken.ThrowIfCancellationRequested();
+                            await Task.Yield();
+                        }
+                    }
+                }
+
+                reachableCosts[stockIndex] = currentReachableCosts;
+            }
+
+            return reachableCosts;
+        }
+
+        private void CollectExactCostCandidates(
+            bool[][] reachableCosts,
+            int stockIndex,
+            int remainingCostCents,
+            int totalCostCents,
+            uint[] quantities,
+            int desiredResultCount)
+        {
+            if (bestCandidates.Count >= desiredResultCount)
+                return;
+
+            if (stockIndex == stockCount)
+            {
+                if (remainingCostCents == 0)
+                {
+                    decimal totalCost = totalCostCents / 100m;
+                    decimal leftoverCash = Cash - totalCost;
+                    ulong combinationId = EncodeCombinationId(quantities);
+
+                    TryAddCandidate(
+                        CreateCandidate(
+                            combinationId,
+                            quantities,
+                            totalCost,
+                            leftoverCash,
+                            weightDeviation: 0m),
+                        desiredResultCount);
+                }
+
+                return;
+            }
+
+            int stockPriceCentValue = stockPriceCents[stockIndex];
+            uint maxQuantity = (uint)GetUsefulMaxQuantity(stockIndex, remainingCostCents);
+
+            for (uint quantity = maxQuantity; ; quantity--)
+            {
+                int nextRemainingCostCents = remainingCostCents - (int)quantity * stockPriceCentValue;
+                if (reachableCosts[stockIndex + 1][nextRemainingCostCents])
+                {
+                    quantities[stockIndex] = quantity;
+                    CollectExactCostCandidates(
+                        reachableCosts,
+                        stockIndex + 1,
+                        nextRemainingCostCents,
+                        totalCostCents,
+                        quantities,
+                        desiredResultCount);
+                }
+
+                if (bestCandidates.Count >= desiredResultCount || quantity == 0)
+                    break;
+            }
+        }
+
         private void ReportProgress(
             Action<CombinationGenerationProgress> progress,
             int desiredResultCount,
@@ -208,6 +370,62 @@ namespace YonatanMankovich.StockCombinationsGenerator
 
         private bool MatchesThreshold(decimal leftoverCash, decimal? threshold)
             => !threshold.HasValue || leftoverCash <= threshold.Value;
+
+        private bool CanUseExactCostSearch(decimal? threshold, out int minCostCents, out int maxCostCents)
+        {
+            minCostCents = 1;
+            maxCostCents = 0;
+
+            if (UsesPortfolioWeights || !TryGetCentAmount(Cash, out int cashCents) || cashCents > MaxExactCostSearchCashCents)
+                return false;
+
+            int thresholdCents = cashCents;
+            if (threshold.HasValue && !TryGetCentAmount(threshold.Value, out thresholdCents))
+                return false;
+
+            maxCostCents = cashCents - 1;
+            minCostCents = Math.Max(1, cashCents - thresholdCents);
+            return true;
+        }
+
+        private static bool TryGetCentAmount(decimal amount, out int cents)
+        {
+            cents = 0;
+            decimal roundedAmount = Math.Round(amount, 2);
+            if (roundedAmount != amount || roundedAmount < 0m || roundedAmount > int.MaxValue / 100m)
+                return false;
+
+            cents = MoneyToCents(roundedAmount);
+            return true;
+        }
+
+        private static int MoneyToCents(decimal amount)
+            => (int)(amount * 100m);
+
+        private int GetUsefulMaxQuantity(int stockIndex, int maxCostCents)
+        {
+            uint maxQuantity = MaxStockQuantities[stockIndex].Quantity;
+            int affordableQuantity = maxCostCents / stockPriceCents[stockIndex];
+            return maxQuantity > (uint)affordableQuantity
+                ? affordableQuantity
+                : (int)maxQuantity;
+        }
+
+        private ulong EncodeCombinationId(uint[] quantities)
+        {
+            ulong combinationId = 0UL;
+            ulong multiplier = 1UL;
+
+            for (int index = 0; index < stockCount; index++)
+            {
+                combinationId += quantities[index] * multiplier;
+
+                if (index + 1 < stockCount)
+                    multiplier *= quantityRadices[index];
+            }
+
+            return combinationId;
+        }
 
         private bool CanImproveBestCandidates(
             ulong combinationId,
